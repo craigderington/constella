@@ -103,6 +103,7 @@ static int submit(const char *dir, const char *file) {
 static int clock_model(void) {
     enum { SHARES = 4096, BASE = 448 };
     E = calloc(SHARES, sizeof *E); if (!E) return 1;
+    nE = SHARES; /* Owned reads validate the synthetic model's index bounds. */
     unsigned worst[2] = {0}; int longest[2] = {0};
     for (int legacy = 0; legacy < 2; legacy++) for (int phase = 0; phase < RETARGET_N; phase++) {
         memset(E, 0, SHARES * sizeof *E);

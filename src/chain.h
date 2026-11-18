@@ -6,6 +6,7 @@
 #define CHAIN_H
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "share.h"
 
 typedef struct {
@@ -38,6 +39,34 @@ int            chain_parse_msg(const uint8_t *msg, size_t len, share_t *s, tx_t 
                                sci_t *sci, int *nsci);
 int            chain_find(const uint8_t id[32]);
 const entry_t *chain_entry(int idx);
+/* Owned reads remain valid across any later lookup or cache eviction. The
+ * borrowed chain_entry API is retained for the legacy offline test oracles. */
+typedef struct {
+    entry_t entry;
+    tx_t txs[SHARE_MAX_TX];
+    sci_t sci[SHARE_MAX_SCI];
+} chain_view_t;
+static inline int chain_read(int idx, chain_view_t *view) {
+    const entry_t *source = chain_entry(idx);
+    if (!source || source->ntx > SHARE_MAX_TX || source->nsci > SHARE_MAX_SCI ||
+        (source->ntx && !source->txs) || (source->nsci && !source->sci)) return -1;
+    view->entry = *source;
+    if (source->ntx) memcpy(view->txs, source->txs, (size_t)source->ntx * sizeof *view->txs);
+    if (source->nsci) memcpy(view->sci, source->sci, (size_t)source->nsci * sizeof *view->sci);
+    view->entry.txs = source->ntx ? view->txs : NULL;
+    view->entry.sci = source->nsci ? view->sci : NULL;
+    return 0;
+}
+static inline int chain_header(int idx, entry_t *header) {
+    const entry_t *source = chain_entry(idx);
+    if (!source) return -1;
+    *header = *source;
+    header->txs = NULL; header->sci = NULL;
+    return 0;
+}
+int chain_error(void);
+void chain_set_interrupt(int (*interrupted)(void));
+int chain_interrupted(void);
 int            chain_count(void);
 int            chain_tip(void);
 int            chain_at_height(uint32_t height); /* canonical index, O(1), or -1 */

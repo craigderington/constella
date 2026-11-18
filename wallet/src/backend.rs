@@ -1,4 +1,4 @@
-use crate::model::CHAIN;
+use crate::model::{CHAIN, NETWORK};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
@@ -36,8 +36,8 @@ impl Backend {
         let core = Self { binary, embedded };
         let p = core.call(&["profile"])?;
         ensure!(
-            p["api"] == 1 && p["network"] == "testnet-v5" && p["chain_id"] == CHAIN,
-            "This wallet requires its matching testnet-v5 backend."
+            p["api"] == 1 && p["network"] == NETWORK && p["chain_id"] == CHAIN,
+            "This wallet requires its matching network backend."
         );
         Ok(core)
     }

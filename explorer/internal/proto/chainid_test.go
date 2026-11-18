@@ -22,7 +22,7 @@ func TestChainTagVectors(t *testing.T) {
 		{"testnet BlockK=5", 5, "a8f4562e57e74f9d"},
 		{"mainnet BlockK=6", 6, "a2da89e8309ab40b"},
 	} {
-		got := ChainTag(3, tc.blockK, GenesisBits, GenesisTime)
+		got := ChainTag(3, tc.blockK, GenesisBits, 1790121600)
 		if h := hex.EncodeToString(got[:]); h != tc.want {
 			t.Errorf("%s: ChainTag = %s, want %s", tc.name, h, tc.want)
 		}
@@ -44,6 +44,10 @@ func TestChainID(t *testing.T) {
 		if BlockK == 6 {
 			want = "e46fea4617869975"
 		}
+	}
+
+	if NetworkHeader == "network_testnet_recovery_1.h" {
+		want = "743c9132822e62ea"
 	}
 
 	if got := ChainIDHex(); got != want {

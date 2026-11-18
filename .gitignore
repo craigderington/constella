@@ -34,6 +34,7 @@ claude.md
 # configurations, historical deployment bundles, private env files or evidence.
 /deploy/*
 !/deploy/public-testnet/
+!/deploy/testnet-recovery-1/
 !/deploy/monitoring/
 /deploy/monitoring/*
 !/deploy/monitoring/checkpoint_client.c
@@ -57,3 +58,15 @@ evidence-*.json
 /deploy/monitoring/checkpoint-fixture
 /dist/
 /release/local/
+/test_recovery_store
+/test_recovery_node
+/constella-recovery
+/recovery-audit
+
+/constella-testnet-recovery-1
+/constella-recovery-testnet-1
+/constella-explorer-testnet-recovery-1
+/target-recovery-1/
+/wallet/target-recovery-1/
+
+/checkpoint-client-recovery-1

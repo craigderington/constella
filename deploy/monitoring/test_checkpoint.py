@@ -75,7 +75,8 @@ class LiveClient(unittest.TestCase):
             time.sleep(.05)
 
     def test_authenticated_faults(self):
-        for mode, expected in ((0, 0), (1, 3), (2, 3), (3, 1), (4, 1), (5, 1)):
+        for mode, expected in ((0, 0), (1, 3), (2, 3), (3, 1), (4, 1), (5, 1),
+                               (6, 0), (7, 1), (8, 1), (9, 3)):
             with self.subTest(mode=mode):
                 port = free_port()
                 proc = subprocess.Popen([str(cp.CLIENT.with_name("checkpoint-fixture")), str(port), str(mode)],
@@ -94,7 +95,7 @@ class LiveClient(unittest.TestCase):
             addr = raw[50:82].hex(); port = free_port()
             env = {k:v for k,v in os.environ.items() if not k.startswith("CONSTELLA_")}
             env.update(CONSTELLA_MINE="0", CONSTELLA_DATA=temp, CONSTELLA_PORT=str(port),
-                       CONSTELLA_PEERS="127.0.0.1:1", CONSTELLA_PRIVATE_NET="1")
+                       CONSTELLA_PEERS="127.0.0.1:1", CONSTELLA_PRIVATE_NET="1", CONSTELLA_REINDEX="1")
             with (data/"node.log").open("w") as log:
                 proc = subprocess.Popen([str(ROOT/"constella-testnet-v5")], env=env, stdout=log, stderr=log)
                 try:

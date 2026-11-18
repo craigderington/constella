@@ -9,6 +9,7 @@
 #include "throttle.h"
 #include "util.h"
 #include "wallet.h"
+#include "recovery.h"
 #include "vendor/monocypher.h"
 #include <fcntl.h>
 #include <poll.h>
@@ -57,6 +58,19 @@ static uint32_t sci_epoch_cur = 0xffffffffu;
 static uint8_t sci_anchor_cur[32];
 
 static void on_sig(int s) { (void)s; running = 0; }
+static int stopping(void) { return !running; }
+static int read_chain(int index, chain_view_t *view) {
+    if (!chain_read(index, view)) return 0;
+    log_msg("fatal: validated history could not be read");
+    failed = 1; running = 0;
+    return -1;
+}
+static int read_header(int index, entry_t *entry) {
+    if (!chain_header(index, entry)) return 0;
+    log_msg("fatal: validated chain metadata could not be read");
+    failed = 1; running = 0;
+    return -1;
+}
 static const char *env(const char *k, const char *d) { const char *v = getenv(k); return v && *v ? v : d; }
 static int env_int(const char *key, const char *fallback, int min, int max, int *out) {
     const char *value = getenv(key);
@@ -73,22 +87,28 @@ static int sci_pool_has(uint64_t k) {
  * considers any side-branch claims. If the anchor moved, the old pool is
  * invalid in the new region and must be cleared before (not after) valid
  * recoveries are added. */
-static void refresh_sci_region(int tip) {
-    const entry_t *t = chain_entry(tip);
+static int refresh_sci_region(int tip) {
+    entry_t header;
+    if (read_header(tip, &header)) return -1;
+    const entry_t *t = &header;
     uint32_t ep = sci_epoch(t->height + 1);
     uint8_t anchor[32];
     chain_epoch_anchor(tip, t->height + 1, anchor);
-    if (ep == sci_epoch_cur && !memcmp(anchor, sci_anchor_cur, 32)) return;
+    if (chain_error()) { failed = 1; running = 0; return -1; }
+    if (ep == sci_epoch_cur && !memcmp(anchor, sci_anchor_cur, 32)) return 0;
     sci_epoch_cur = ep;
     memcpy(sci_anchor_cur, anchor, 32);
     nscipool = 0;
     miner_set_sci(anchor, payout);
+    return 0;
 }
 
 static int chain_path_has(const int *path, int n, int idx) {
     /* Every path entry is indexed by height. Scanning the whole path for
      * each stored share made side-claim recovery quadratic on every tip. */
-    uint32_t height = chain_entry(idx)->height;
+    entry_t header;
+    if (read_header(idx, &header)) return 0;
+    uint32_t height = header.height;
     return height < (uint32_t)n && path[height] == idx;
 }
 
@@ -120,13 +140,17 @@ static int recovery_spent(const recovery_science *s, uint64_t k) {
 static void prepare_science_recovery(recovery_science *s) {
     s->n = 0;
     if (!mining_enabled) return;
-    refresh_sci_region(chain_tip());
+    if (refresh_sci_region(chain_tip())) return;
     sci_region(&s->base, sci_anchor_cur, payout);
     /* Only the active epoch can spend a claim in the next mining job. */
-    for (int i = chain_tip(); chain_entry(i)->height > sci_epoch_cur; i = chain_entry(i)->parent) {
-        const entry_t *e = chain_entry(i);
+    for (int i = chain_tip(); i >= 0;) {
+        chain_view_t view;
+        if (read_chain(i, &view)) return;
+        const entry_t *e = &view.entry;
+        if (e->height <= sci_epoch_cur) break;
         if (!memcmp(e->s.miner, payout, 32))
             for (int j = 0; j < e->nsci; j++) s->spent[s->n++] = e->sci[j].k;
+        i = e->parent;
     }
     for (int i = 0; i < nscipool;)
         if (recovery_spent(s, scipool[i].k)) scipool[i] = scipool[--nscipool];
@@ -150,21 +174,30 @@ static int detached_path(int old, int next, int **out) {
     *out = NULL;
     if (old < 0 || old == next) return 0;
     int a = old, b = next;
+    entry_t left, right, original;
+    if (read_header(old, &original)) return -1;
     while (a != b) {
-        if (chain_entry(a)->height >= chain_entry(b)->height) a = chain_entry(a)->parent;
-        else b = chain_entry(b)->parent;
+        if (read_header(a, &left) || read_header(b, &right)) return -1;
+        if (left.height >= right.height) a = left.parent;
+        else b = right.parent;
     }
-    int n = (int)(chain_entry(old)->height - chain_entry(a)->height);
+    if (read_header(a, &left)) return -1;
+    int n = (int)(original.height - left.height);
     if (!n) return 0;
     int *path = malloc((size_t)n * sizeof *path);
     if (!path) return -1;
-    for (int j = n - 1; j >= 0; j--) { path[j] = old; old = chain_entry(old)->parent; }
+    for (int j = n - 1; j >= 0; j--) {
+        if (read_header(old, &left)) { free(path); return -1; }
+        path[j] = old; old = left.parent;
+    }
     *out = path;
     return n;
 }
 
 static void recover_entry(const recovery_science *s, int idx) {
-    const entry_t *e = chain_entry(idx);
+    chain_view_t view;
+    if (read_chain(idx, &view)) return;
+    const entry_t *e = &view.entry;
     for (int j = 0; j < e->ntx; j++)
         if (mempool_add(&e->txs[j], &L) == MP_ADDED) job_dirty = 1;
     int before = nscipool;
@@ -173,7 +206,9 @@ static void recover_entry(const recovery_science *s, int idx) {
 }
 
 static int index_recovery(int idx) {
-    const entry_t *e = chain_entry(idx);
+    chain_view_t view;
+    if (read_chain(idx, &view)) return -1;
+    const entry_t *e = &view.entry;
     if (e->ntx) {
         if (ntx_retry == cap_tx_retry) {
             int nc = cap_tx_retry ? cap_tx_retry * 2 : 64;
@@ -216,13 +251,16 @@ static void service_recovery(void) {
     uint64_t deadline = now_ns() + 2000000ULL;
     recovery_science science;
     prepare_science_recovery(&science);
+    if (!running) return;
     /* Alternate lanes so transaction retries cannot starve science. Retained
      * share payloads already passed signature/proof admission. The ordinary
      * mempool validator still enforces current balances and nonce order. */
     for (int work = 0; work < 16 && now_ns() < deadline; work++) {
         if (tx_remaining) {
             if (tx_cursor >= ntx_retry) tx_cursor = 0;
-            const entry_t *e = chain_entry(retry_txs[tx_cursor++]);
+            chain_view_t view;
+            if (read_chain(retry_txs[tx_cursor++], &view)) return;
+            const entry_t *e = &view.entry;
             tx_remaining--;
             for (int j = 0; j < e->ntx; j++)
                 if (mempool_add(&e->txs[j], &L) == MP_ADDED) {
@@ -234,7 +272,9 @@ static void service_recovery(void) {
             const science_retry *r = &retry_science[sci_cursor];
             sci_cursor = r->next;
             if (memcmp(r->anchor, sci_anchor_cur, 32)) continue;
-            const entry_t *e = chain_entry(r->entry);
+            chain_view_t view;
+            if (read_chain(r->entry, &view)) return;
+            const entry_t *e = &view.entry;
             if (sci_epoch(e->height) != sci_epoch_cur) continue;
             for (int j = 0; j < e->nsci && nscipool < SCI_POOL; j++)
                 if (!sci_pool_has(e->sci[j].k) && !recovery_spent(&science, e->sci[j].k)) {
@@ -295,8 +335,9 @@ uint64_t node_next_share_time_vector(uint64_t parent_time, int64_t now) {
 static void update_job(void) {
     if (!mining_enabled) return;
     int tip = chain_tip();
-    const entry_t *t = chain_entry(tip);
-    refresh_sci_region(tip);
+    entry_t header;
+    if (read_header(tip, &header) || refresh_sci_region(tip)) return;
+    const entry_t *t = &header;
     tx_t txs[SHARE_MAX_TX];
     int ntx = mempool_select(txs, SHARE_MAX_TX);
     int nsci = nscipool < SHARE_MAX_SCI ? nscipool : SHARE_MAX_SCI;
@@ -327,7 +368,9 @@ static void report_balance(void) {
 }
 
 static void on_accept(int idx, int is_tip) {
-    const entry_t *e = chain_entry(idx);
+    chain_view_t view;
+    if (read_chain(idx, &view)) return;
+    const entry_t *e = &view.entry;
     if (is_tip) tip_dirty = 1;
     recovery_dirty = 1;
     /* a claim of ours that just landed is spent: keeping it around would only
@@ -364,7 +407,9 @@ static void on_accept(int idx, int is_tip) {
 }
 
 static void send_hello(int peer) {
-    net_send(peer, MSG_HELLO, chain_entry(chain_tip())->id, 32);
+    entry_t header;
+    if (read_header(chain_tip(), &header)) return;
+    net_send(peer, MSG_HELLO, header.id, 32);
 }
 
 static void reset_sync_peer(int peer) {
@@ -434,14 +479,19 @@ static void serve_chain(int peer, const uint8_t *p, uint16_t len) {
     uint32_t start = 1;
     for (int i = 0; i + 32 <= len; i += 32) {
         int idx = chain_find(p + i);
-        if (idx >= 0 && chain_at_height(chain_entry(idx)->height) == idx) {
-            start = chain_entry(idx)->height + 1;
+        entry_t header;
+        if (idx >= 0 && read_header(idx, &header)) return;
+        if (idx >= 0 && chain_at_height(header.height) == idx) {
+            start = header.height + 1;
             break;
         }
     }
     for (int j = 0; j < SYNC_BATCH; j++) {
         int idx = chain_at_height(start + (uint32_t)j);
-        if (idx < 0) break;
+        if (idx < 0) {
+            if (chain_error()) { failed = 1; running = 0; return; }
+            break;
+        }
         sync_reply[peer].entries[sync_reply[peer].n++] = idx;
     }
     sync_reply[peer].pos = 0;
@@ -530,7 +580,9 @@ static void on_msg(int peer, uint8_t type, const uint8_t *p, uint16_t len) {
         uint8_t out[28];
         const acct_t *a = ledger_acct(&L, p, 0);
         int state_tip = ledger_tip(&L);
-        uint32_t h = state_tip >= 0 ? chain_entry(state_tip)->height : 0;
+        entry_t header;
+        if (state_tip >= 0 && read_header(state_tip, &header)) return;
+        uint32_t h = state_tip >= 0 ? header.height : 0;
         put64(out, a ? a->amt : 0);
         put64(out + 8, a ? a->nonce : 0);
         put64(out + 16, mempool_next_nonce(&L, p));
@@ -559,7 +611,9 @@ static void drain_found(int fd) {
         /* Preserve the burst fix: obsolete same-parent work stays local.
          * A queued result owns its payload even after arbitrarily many job
          * refreshes; there is no template-cache lookup or borrowed pointer. */
-        if (memcmp(s.prev, chain_entry(chain_tip())->id, 32)) continue;
+        entry_t header;
+        if (read_header(chain_tip(), &header)) return;
+        if (memcmp(s.prev, header.id, 32)) continue;
         int r = submit_share(result.message, result.len, miss);
         if (r == CH_INVALID)
             log_msg("mined share rejected: h=%u bits=%u payload=%u bytes",
@@ -656,7 +710,11 @@ int node_run(void) {
         log_msg("mode: validation-only; mining and thermal sampler disabled");
     }
 
-    if (chain_init(data, on_accept)) { log_msg("fatal: cannot open data dir %s", data); return 1; }
+    chain_set_interrupt(stopping);
+    if (chain_init(data, on_accept)) {
+        if (!running) return 0;
+        log_msg("fatal: cannot open data dir %s", data); return 1;
+    }
 
     /* Ruling AF: nothing in src/ called addr_load/addr_save before this, so
      * every node ran its address tables on an all-zero bucket secret. Bucket
@@ -709,7 +767,16 @@ int node_run(void) {
      * the peer table was loaded rather than silently left at zero. */
     log_msg("peers: known new=%d tried=%d", addr_count(0), addr_count(1));
 
-    if (rebuild_state()) { log_msg("fatal: cannot rebuild ledger state"); return 1; }
+    /* Rejected/unconfirmed payload retry queues are process-local policy.
+     * Restore validated coin state from storage, not a lifetime scan that
+     * repopulates retry queues with already confirmed historical payloads.
+     * Wallet receipt retries can reannounce still-unconfirmed transactions. */
+    if (recovery_enabled()) recovery_seen = chain_count();
+    if (rebuild_state()) {
+        recovery_close();
+        if (!running) return 0;
+        log_msg("fatal: cannot rebuild ledger state"); return 1;
+    }
     live = 1;
     int pfd[2], spfd[2];
     if (pipe(pfd) || pipe(spfd)) return 1;
@@ -747,9 +814,13 @@ int node_run(void) {
         if (pf[0].revents & POLLIN) drain_found(pfd[0]);
         if (pf[1].revents & POLLIN) drain_sci(spfd[0]);
         net_process(pf + 2, n);
+        if (chain_error()) { log_msg("fatal: durable chain storage failed"); failed = 1; running = 0; break; }
         service_chain();
         if (tip_dirty) {
-            if (rebuild_state()) { log_msg("fatal: cannot rebuild ledger state"); failed = 1; running = 0; break; }
+            if (rebuild_state()) {
+                if (running) { log_msg("fatal: cannot rebuild ledger state"); failed = 1; }
+                running = 0; break;
+            }
             if (L.blocks != last_blocks) { report_balance(); last_blocks = L.blocks; }
             tip_dirty = 0;
             job_dirty = 1;
@@ -763,7 +834,9 @@ int node_run(void) {
         net_tick();
         if (t >= t_status) {
             uint64_t sc = atomic_load(&miner_scanned);
-            const entry_t *tp = chain_entry(chain_tip());
+            entry_t header;
+            if (read_header(chain_tip(), &header)) break;
+            const entry_t *tp = &header;
             int tc = mining_enabled ? throttle_temp_c() : -1;
             char tid[9], tb[16];
             sh(tid, tp->id);
@@ -786,6 +859,7 @@ int node_run(void) {
      * which is the same eclipse exposure a fresh node has, every boot. */
     if (addr_save(data)) { log_msg("error: cannot durably save peer table"); failed = 1; }
     net_stop();
+    recovery_close();
     return failed ? 1 : 0;
 }
 

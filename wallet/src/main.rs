@@ -8,14 +8,16 @@ mod ui;
 use anyhow::{Context, Result, ensure};
 use backend::{Backend, Core};
 use clap::Parser;
-use model::{Wallet, address};
+use model::{
+    DEFAULT_EXPLORER, DEFAULT_PEER, KEY_PATH, MINING_STATE_PATH, STATE_PATH, Wallet, address,
+};
 use std::{io::IsTerminal, path::PathBuf};
 use store::Store;
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Constella testnet-v5 wallet — no Docker or local miner required"
+    about = "Constella testnet wallet — no Docker or local miner required"
 )]
 struct Args {
     #[arg(long)]
@@ -75,13 +77,12 @@ fn run() -> Result<()> {
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     if let Some(container) = args.mining_container {
         let expected = address(args.mining_address.as_deref().unwrap())?;
-        let personal =
-            mining::personal_state(&home.join(".local/share/constella-wallet-v5/state.json"))?;
+        let personal = mining::personal_state(&home.join(STATE_PATH).join("state.json"))?;
         let personal_key = expand(args.personal_wallet.unwrap_or_else(|| {
             personal["config"]["wallet"]
                 .as_str()
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".constella-testnet-v5/wallet.key"))
+                .unwrap_or_else(|| home.join(KEY_PATH))
         }))?;
         let personal_address = if personal_key.exists() {
             // Only the public address crosses the C key boundary.
@@ -98,10 +99,10 @@ fn run() -> Result<()> {
         } else {
             String::new()
         };
-        let mut store = Store::open(expand(args.state_dir.unwrap_or_else(|| {
-            home.join(".local/share/constella-wallet-mining-v5")
-                .join(&expected)
-        }))?)?;
+        let mut store = Store::open(expand(
+            args.state_dir
+                .unwrap_or_else(|| home.join(MINING_STATE_PATH).join(&expected)),
+        )?)?;
         store.import_mining(&personal, &expected)?;
         let core = mining::MiningBackend::new(&container, &expected)?;
         let peer = core.peer().to_owned();
@@ -110,34 +111,29 @@ fn run() -> Result<()> {
             store,
             PathBuf::from("/data/wallet.key"),
             peer,
-            args.explorer
-                .unwrap_or_else(|| "https://explorer.catasterism.xyz".into()),
+            args.explorer.unwrap_or_else(|| DEFAULT_EXPLORER.into()),
             false,
         );
         wallet.connect_mining(&expected, personal_address)?;
         return ui::run(wallet);
     }
     let store = Store::open(expand(
-        args.state_dir
-            .unwrap_or_else(|| home.join(".local/share/constella-wallet-v5")),
+        args.state_dir.unwrap_or_else(|| home.join(STATE_PATH)),
     )?)?;
     let config = &store.data["config"];
     let key = expand(args.wallet.unwrap_or_else(|| {
         config["wallet"]
             .as_str()
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".constella-testnet-v5/wallet.key"))
+            .unwrap_or_else(|| home.join(KEY_PATH))
     }))?;
-    let peer = args.node.unwrap_or_else(|| {
-        config["peer"]
-            .as_str()
-            .unwrap_or("explorer.catasterism.xyz:7043")
-            .into()
-    });
+    let peer = args
+        .node
+        .unwrap_or_else(|| config["peer"].as_str().unwrap_or(DEFAULT_PEER).into());
     let explorer = args.explorer.unwrap_or_else(|| {
         config["explorer"]
             .as_str()
-            .unwrap_or("https://explorer.catasterism.xyz")
+            .unwrap_or(DEFAULT_EXPLORER)
             .into()
     });
     let core = Backend::new(args.backend)?;

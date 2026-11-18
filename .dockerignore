@@ -1,6 +1,10 @@
 # Build contexts contain source inputs, not the workstation or operator state.
 **
 !Makefile
+!tools/
+!tools/recovery.c
+!tools/recovery/
+!tools/recovery/**
 !Dockerfile
 !LICENSE
 !THIRD_PARTY_NOTICES.md
@@ -15,7 +19,11 @@
 !wallet/
 !wallet/**
 !deploy/
+!deploy/testnet-recovery-1/
+!deploy/testnet-recovery-1/**
 !deploy/public-testnet/
+!deploy/testnet-recovery-1/
+!deploy/testnet-recovery-1/**
 !deploy/public-testnet/**
 **/AGENTS.md
 **/CLAUDE.md
@@ -31,3 +39,6 @@
 /wallet/target/
 /wallet/tests/peer-test
 /wallet/tests/chain-test
+
+/wallet/target-recovery-1/
+/target-recovery-1/

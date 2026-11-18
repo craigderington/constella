@@ -1,5 +1,12 @@
 # Constella
 
+**Recovery testnet launch packet:** the fresh network is `testnet-recovery-1`,
+chain `743c9132822e62ea`. Follow the [Craig-run launch guide](docs/testnet-recovery-1.md)
+for isolated storage, matching artifacts, backup verification and held mining.
+The historical v5 commands and release records below retain their original
+identity for recovery/rollback; they do not start the new network. Production
+cutover has not been executed by the coding agent.
+
 Constella is an experimental cryptocurrency that searches for prime
 constellations and prime gaps. A small C node validates a sharechain; mining
 shares participate in work-weighted PPLNS payouts. A Go/PostgreSQL Explorer
@@ -40,9 +47,11 @@ advertised endpoint, firewall and binding in your private `.env`.
 Node data lives in a project-specific Docker volume. Keep it and its identity
 when restarting or upgrading. Use `docker compose stop node` for a clean stop.
 Never delete volumes to fix synchronization; preserve evidence and diagnose first.
-Allow for proof replay on restart before expecting peer connections or fresh
-status. At around 400,000 shares, observed cold replays on existing one-CPU
-homelab nodes took roughly 60–69 minutes.
+The unreleased recovery candidate restores durable validated state on ordinary
+restart. Old flat-file data needs an explicit offline reindex on a preserved
+copy; it is not silently migrated. The frozen release and existing deployments
+still replay proofs on restart (observed 60–69 minutes around 400,000 shares on
+one-CPU homelab nodes). See [recovery operations and qualification](docs/recovery.md).
 
 ## Build from source
 
@@ -54,18 +63,20 @@ toolchain and matching musl target.
 ```sh
 make                         # builds constella-testnet-v5
 ./constella-testnet-v5 --version
-make testnet-size            # checks this compiler's output against 192 KiB
+make testnet-size            # checks the v5 recovery node against 288 KiB
 make test                    # C regressions and Python differential checks
+make recovery-test           # durable storage, restart, undo and offline tools
 make protocol-test           # isolated cross-profile/network/crypto checks
 make explorer-test           # active v5 Go vet and tests
 make checkpoint-test         # authenticated, read-only checkpoint regressions
 ```
 
-Qualified release binaries come from the pinned Docker builders, which enforce
-the 192 KiB node gate. Compiler/libc differences matter: the audit workstation's
-GCC 16.2/musl build exceeds that gate even for the unchanged baseline. Use the
-pinned builder for distributed node artifacts; do not remove hardening or raise
-the release gate to hide a toolchain difference.
+Release binaries come from the pinned Docker builders. Craig approved a measured
+increase to 288 KiB for LMDB recovery: the current candidate measures 248,184
+bytes on AMD64 and 260,304 bytes on ARM64. Native ARM and captured-full-history
+recovery [qualification passed](docs/recovery-qualification.md) for this local
+candidate. The legacy profile retains its 192 KiB gate. Compiler/libc
+differences matter; retain the pinned builder and all hardening.
 
 The historical `make constella` target and v3/v4 profiles remain available for
 regression tests and old-data recovery. Public setup commands explicitly select
@@ -123,24 +134,25 @@ The Explorer does not need a spending key.
 
 ## Memory, history and long-term capacity
 
-A small executable does not imply fixed RAM usage. The node currently retains
-validated chain history in memory; account state, payloads and forks add cost.
-On October 24, testnet nodes around 400,000 shares used roughly 110–120 MiB of
-container memory. This is an observation, not a minimum requirement or ceiling.
-The local Explorer development tree uses disk-backed history, a 512-node cache
-and streamed ledger replay. Current accounts still grow in RAM, and full proof
-replay still runs at startup. These changes are not deployed or included in the
-frozen v0.1 release candidate; capacity remains unresolved. PostgreSQL has its own
+A small executable does not imply fixed RAM usage. The local recovery candidate
+stores C history/indexes/undo in LMDB and Explorer history/checkpoints in
+PostgreSQL. Ordinary restart restores current accounts and bounded ancestry,
+then handles outstanding work. Current accounts still grow in RAM, and database
+storage/undo grow over time. These changes are unreleased; existing deployments
+and the frozen v0.1 candidate retain the earlier behavior. PostgreSQL has its own
 resource and storage budget.
 
 At the four-second target, one year adds about **7.9 million canonical shares**,
 before forks. There is no qualified one-year resource budget today. Increasing
-memory limits is temporary. Node storage, disk-backed accounts and verified
-restart improvements still need implementation; the local Explorer changes need
-real-workload and capacity qualification. [Capacity work](docs/capacity.md)
+memory limits is temporary. Durable restart is implemented locally; disk-backed
+accounts and long-term workload/storage growth qualification remain open.
+[Capacity work](docs/capacity.md)
 is a **mainnet blocker**, not a solved optimization.
 
 ## Testnet and mainnet
+
+The former November 5 mainnet target is deferred. Durable recovery must be
+qualified in the next testnet first; no replacement launch date is set.
 
 Testnet will continue after mainnet launch as a separate network for upgrade,
 wallet, interoperability, partition and recovery testing. Keep at least two

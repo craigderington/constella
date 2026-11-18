@@ -22,6 +22,7 @@ services:
       CONSTELLA_DATA: /data
       CONSTELLA_PORT: '7043'
       CONSTELLA_MINE: '0'
+      CONSTELLA_DB_MAP_MB: '${NODE_DB_MAP_MB:-32768}'
       CONSTELLA_PRIVATE_NET: '0'
       CONSTELLA_PEERS: '${NODE_PEERS:-explorer.catasterism.xyz:7043}'
       CONSTELLA_ADVERTISE: '${NODE_ADVERTISE:-}'

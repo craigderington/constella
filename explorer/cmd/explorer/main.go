@@ -35,6 +35,7 @@ func main() {
 	log.SetFlags(log.Ltime)
 	showVersion := flag.Bool("version", false, "print release and network identity without opening a database")
 	checkUI := flag.String("check-ui", "", "validate a presentation directory without connecting to a database or node")
+	reindex := flag.String("reindex-from", "", "offline: validate a framed raw-history file into explicit EXPLORER_DB; no HTTP or node connection")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("constella-explorer %s protocol=%d network=%s chain=%s revision=%s\n",
@@ -48,7 +49,7 @@ func main() {
 		fmt.Println("UI templates and assets validated; no database or node connection made")
 		return
 	}
-	if proto.ShareVersion >= 4 {
+	if proto.ShareVersion >= 4 && *reindex == "" {
 		for _, key := range []string{"EXPLORER_DB", "EXPLORER_NODE", "EXPLORER_HTTP"} {
 			if os.Getenv(key) == "" {
 				log.Fatalf("candidate network requires explicit %s; use an isolated database and ports", key)
@@ -57,9 +58,51 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *reindex != "" {
+		if os.Getenv("EXPLORER_DB") == "" {
+			log.Fatal("offline reindex requires explicit EXPLORER_DB; preserve the old database and use a separate destination")
+		}
+		if err := importHistory(ctx, *reindex); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(ctx); err != nil && !(ctx.Err() != nil && errors.Is(err, context.Canceled)) {
 		log.Fatal(err)
 	}
+}
+
+func importHistory(ctx context.Context, path string) error {
+	input, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("offline import requires a regular history file")
+	}
+	st, err := store.Open(ctx, os.Getenv("EXPLORER_DB"))
+	if err != nil {
+		return err
+	}
+	defer st.DB.Close()
+	ix, err := indexer.NewRecoverable(ctx, st, p2p.New("offline.invalid:1"))
+	if err != nil {
+		return err
+	}
+	defer ix.Close()
+	if err := ix.Load(ctx); err != nil {
+		return err
+	}
+	count, err := ix.ImportRecovery(ctx, input)
+	if err == nil {
+		log.Printf("offline import complete: %d records processed; no HTTP listener or node connection opened", count)
+	}
+	return err
 }
 
 func run(parent context.Context) error {
@@ -83,7 +126,7 @@ func run(parent context.Context) error {
 		serveErr <- srv.Serve(listener)
 		cancel()
 	}()
-	log.Printf("explorer: http %s; starting (503 until history replay completes)", listener.Addr())
+	log.Printf("explorer: http %s; starting (503 until state recovery completes)", listener.Addr())
 
 	st, err := store.Open(ctx, env("EXPLORER_DB", "postgres://constella:constella@127.0.0.1:5439/explorer?sslmode=disable"))
 	if err != nil {
@@ -91,7 +134,7 @@ func run(parent context.Context) error {
 	}
 	defer st.DB.Close()
 	peer := p2p.New(env("EXPLORER_NODE", "127.0.0.1:7043"))
-	ix, err := indexer.NewDisk(ctx, st, peer)
+	ix, err := indexer.NewRecoverable(ctx, st, peer)
 	if err != nil {
 		return fmt.Errorf("verified history: %w", err)
 	}
@@ -106,7 +149,7 @@ func run(parent context.Context) error {
 	}
 	go peer.Run(ctx)
 	indexerDone := make(chan struct{})
-	go func() { defer close(indexerDone); ix.Run(ctx) }()
+	go func() { defer close(indexerDone); ix.Run(ctx); cancel() }()
 	defer func() { cancel(); <-indexerDone }()
 	startup.Activate(web.NewWithUI(st, ui).Routes())
 	log.Printf("explorer: history loaded; http active, node %s (live health still requires peer/indexer freshness)", peer.Addr)
@@ -118,7 +161,9 @@ func run(parent context.Context) error {
 	}
 	err = <-serveErr
 	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+		cancel()
+		<-indexerDone
+		return ix.RecoveryError()
 	}
 	return err
 }

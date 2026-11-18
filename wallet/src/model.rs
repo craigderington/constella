@@ -12,7 +12,41 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
+#[cfg(not(feature = "recovery-testnet"))]
 pub const CHAIN: &str = "2094b0868a27b032";
+#[cfg(feature = "recovery-testnet")]
+pub const CHAIN: &str = "743c9132822e62ea";
+pub const NETWORK: &str = if cfg!(feature = "recovery-testnet") {
+    "testnet-recovery-1"
+} else {
+    "testnet-v5"
+};
+pub const KEY_PATH: &str = if cfg!(feature = "recovery-testnet") {
+    ".constella-testnet-recovery-1/wallet.key"
+} else {
+    ".constella-testnet-v5/wallet.key"
+};
+pub const STATE_PATH: &str = if cfg!(feature = "recovery-testnet") {
+    ".local/share/constella-wallet-recovery-1"
+} else {
+    ".local/share/constella-wallet-v5"
+};
+pub const MINING_STATE_PATH: &str = if cfg!(feature = "recovery-testnet") {
+    ".local/share/constella-wallet-mining-recovery-1"
+} else {
+    ".local/share/constella-wallet-mining-v5"
+};
+pub const DEFAULT_PEER: &str = if cfg!(feature = "recovery-testnet") {
+    "explorer.catasterism.xyz:7044"
+} else {
+    "explorer.catasterism.xyz:7043"
+};
+// Enable history explicitly after Craig switches the public Explorer endpoint.
+pub const DEFAULT_EXPLORER: &str = if cfg!(feature = "recovery-testnet") {
+    ""
+} else {
+    "https://explorer.catasterism.xyz"
+};
 pub const COIN: u64 = 100_000_000;
 pub fn amount(s: &str) -> Result<u64> {
     let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));

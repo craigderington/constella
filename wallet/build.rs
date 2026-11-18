@@ -7,7 +7,14 @@ fn main() {
     let mut build = cc::Build::new();
     build
         .include("../src")
-        .define("CONSTELLA_NETWORK", "3")
+        .define(
+            "CONSTELLA_NETWORK",
+            if std::env::var_os("CARGO_FEATURE_RECOVERY_TESTNET").is_some() {
+                "5"
+            } else {
+                "3"
+            },
+        )
         .define("CONSTELLA_WALLET_EMBEDDED", None)
         .define("_GNU_SOURCE", None)
         .define("_FORTIFY_SOURCE", "2")

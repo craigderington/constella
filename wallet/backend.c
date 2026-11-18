@@ -12,8 +12,13 @@
 #include <string.h>
 #include <sys/random.h>
 
-#if CONSTELLA_NETWORK != 3
+#if CONSTELLA_NETWORK != 3 && CONSTELLA_NETWORK != 5
 #error "The first wallet release is explicitly testnet v5 only"
+#endif
+#if CONSTELLA_NETWORK == 5
+#define WALLET_NETWORK "testnet-recovery-1"
+#else
+#define WALLET_NETWORK "testnet-v5"
 #endif
 
 static int fail(const char *code, const char *message) {
@@ -79,7 +84,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--resolve-seed")) return resolve_main(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "profile")) {
         uint8_t tag[8]; char chain[17]; tx_chain_id(tag); hex_enc(chain, tag, 8);
-        printf("{\"ok\":true,\"api\":1,\"network\":\"testnet-v5\",\"chain_id\":\"%s\"}\n", chain);
+        printf("{\"ok\":true,\"api\":1,\"network\":\"%s\",\"chain_id\":\"%s\"}\n", WALLET_NETWORK, chain);
         return 0;
     }
     if (argc == 3 && (!strcmp(argv[1], "new") || !strcmp(argv[1], "address"))) {

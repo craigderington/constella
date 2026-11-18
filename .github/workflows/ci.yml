@@ -76,6 +76,8 @@ jobs:
           explorer=$(docker create constella-explorer:v0.1.0-rc.1 --version)
           docker cp "$explorer:/explorer" ./constella-explorer
           docker rm "$explorer"
+          python3 -B tests/recovery_lifecycle.py --explorer ./constella-explorer \
+            --out release/local/recovery-lifecycle
           python3 tools/package-release.py --out "dist/constella-0.1.0-rc.1-${{ runner.arch }}" \
             --wallet "wallet/target/$WALLET_TARGET/release/constella-wallet"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,7 +100,7 @@ jobs:
           make CC=clang
           CFLAGS="-std=c11 -O1 -g -Wall -Wextra -D_GNU_SOURCE -pthread
           -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
-          LDFLAGS="-pthread -fsanitize=address,undefined -lm" test
+          LDFLAGS="-pthread -fsanitize=address,undefined -lm" test recovery-test
 
   security:
     runs-on: ubuntu-24.04

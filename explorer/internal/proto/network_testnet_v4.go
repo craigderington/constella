@@ -4,6 +4,7 @@ package proto
 
 // This profile is compile-time only. Candidate profiles require separate data.
 const (
+	GenesisTime   = 1790121600
 	ShareVersion  = 4
 	BlockK        = 5
 	Magic         = 0x54345443

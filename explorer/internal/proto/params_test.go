@@ -31,7 +31,7 @@ func TestParamsMatchC(t *testing.T) {
 		missingHeader(t, err, NetworkHeader)
 		return
 	}
-	src = append(append(src, '\n'), network...)
+	src = append(append(network, '\n'), src...)
 	want := map[string]int64{
 		"SHARE_VERSION": ShareVersion, "TUPLE_N": TupleN, "TUPLE_RES": TupleRes, "WHEEL": Wheel,
 		"SHARE_K": ShareK, "NETWORK_BLOCK_K": BlockK, "NETWORK_MARKER": NetworkMarker, "GENESIS_BITS": GenesisBits, "PPLNS_N": PPLNSN,
@@ -62,7 +62,9 @@ func TestParamsMatchC(t *testing.T) {
 		t.Errorf("NET_MAGIC: C=0x%08x Go=0x%08x", got, Magic)
 	}
 
-	if !regexp.MustCompile(`#define\s+GENESIS_TIME\s+1790121600ULL`).Match(src) {
+	if m := regexp.MustCompile(`#define\s+GENESIS_TIME\s+(\d+)ULL`).FindSubmatch(src); m == nil {
+		t.Error("GENESIS_TIME missing")
+	} else if got, _ := strconv.ParseInt(string(m[1]), 10, 64); got != GenesisTime {
 		t.Error("GENESIS_TIME differs")
 	}
 	// SCI_K_MAX is a shift expression, not a decimal literal (`#define

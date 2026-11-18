@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/craigderington/constella/explorer/internal/blake2b"
@@ -15,9 +16,9 @@ import (
 	"github.com/craigderington/constella/explorer/internal/proto"
 )
 
-// verifiedHistory is a private PostgreSQL temporary index, pinned to one
-// connection for one indexer lifetime. It is never trusted across restarts.
-// Permanent raw shares remain the source of truth. Callers serialize access.
+// verifiedHistory is pinned to one connection. NewHistory creates temporary
+// indexes for the full-replay reference; NewDurableHistory retains verified
+// indexes and progress across restarts. Callers serialize access.
 type verifiedHistory struct {
 	ctx     context.Context
 	conn    *sql.Conn
@@ -26,6 +27,11 @@ type verifiedHistory struct {
 	tip     proto.Hash
 	height  uint32
 	bad     error
+	durable bool
+	prefix  string
+	known   int
+	cursor  int64
+	lockKey int64
 }
 
 func (h *verifiedHistory) Err() error {
@@ -69,11 +75,24 @@ func (s *Store) NewHistory(ctx context.Context) (consensus.History, error) {
 }
 
 func (h *verifiedHistory) Initialize(genesis proto.Hash) error {
+	if h.durable {
+		return h.initializeDurable(genesis)
+	}
 	if _, err := h.conn.ExecContext(h.ctx, `INSERT INTO pg_temp.constella_canonical(height,id) VALUES(0,$1)`, genesis[:]); err != nil {
 		return err
 	}
 	h.genesis, h.tip = genesis, genesis
+	h.known = 1
 	return nil
+}
+
+// query only substitutes an internally generated, quoted schema prefix. No
+// network payload or caller-supplied table name participates in SQL syntax.
+func (h *verifiedHistory) query(query string) string {
+	if !h.durable {
+		return query
+	}
+	return strings.ReplaceAll(query, "pg_temp.", h.prefix)
 }
 
 func historyChecksum(n *consensus.Node, base []byte) proto.Hash {
@@ -135,7 +154,7 @@ func (h *verifiedHistory) Lookup(id proto.Hash) (*consensus.Node, error) {
 	if err := h.Err(); err != nil {
 		return nil, err
 	}
-	const query = `SELECT id,raw,height,work,tlen,p,base,checksum FROM pg_temp.constella_verified WHERE id=$1`
+	query := h.query(`SELECT id,raw,height,work,tlen,p,base,checksum FROM pg_temp.constella_verified WHERE id=$1`)
 	var n *consensus.Node
 	var err error
 	if h.tx != nil {
@@ -170,27 +189,32 @@ func (h *verifiedHistory) Insert(n *consensus.Node, canonical bool) (result erro
 	}
 	h.tx = tx
 	defer func() { h.tx = nil; _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(h.ctx, `INSERT INTO pg_temp.constella_verified(id,raw,height,work,tlen,p,base,checksum) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+	if h.durable {
+		if err := insertShareRows(h.ctx, tx, n); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(h.ctx, h.query(`INSERT INTO pg_temp.constella_verified(id,raw,height,work,tlen,p,base,checksum) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`),
 		n.ID[:], n.Msg.Raw, n.Height, work, n.TLen, n.P, base, sum[:]); err != nil {
 		return err
 	}
 	if canonical {
 		if n.Msg.Share.Prev == h.tip && n.Height == h.height+1 {
-			_, err = tx.ExecContext(h.ctx, `INSERT INTO pg_temp.constella_canonical(height,id) VALUES($1,$2)`, n.Height, n.ID[:])
+			_, err = tx.ExecContext(h.ctx, h.query(`INSERT INTO pg_temp.constella_canonical(height,id) VALUES($1,$2)`), n.Height, n.ID[:])
 			if err != nil {
 				return err
 			}
 		} else {
 			for cursor := n; cursor.Height > 0; {
 				var old []byte
-				err := tx.QueryRowContext(h.ctx, `SELECT id FROM pg_temp.constella_canonical WHERE height=$1`, cursor.Height).Scan(&old)
+				err := tx.QueryRowContext(h.ctx, h.query(`SELECT id FROM pg_temp.constella_canonical WHERE height=$1`), cursor.Height).Scan(&old)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
 				if bytes.Equal(old, cursor.ID[:]) {
 					break
 				}
-				if _, err := tx.ExecContext(h.ctx, `INSERT INTO pg_temp.constella_canonical(height,id) VALUES($1,$2) ON CONFLICT(height) DO UPDATE SET id=EXCLUDED.id`, cursor.Height, cursor.ID[:]); err != nil {
+				if _, err := tx.ExecContext(h.ctx, h.query(`INSERT INTO pg_temp.constella_canonical(height,id) VALUES($1,$2) ON CONFLICT(height) DO UPDATE SET id=EXCLUDED.id`), cursor.Height, cursor.ID[:]); err != nil {
 					return err
 				}
 				if cursor.Height == 1 {
@@ -208,9 +232,17 @@ func (h *verifiedHistory) Insert(n *consensus.Node, canonical bool) (result erro
 				}
 				cursor = parent
 			}
-			if _, err := tx.ExecContext(h.ctx, `DELETE FROM pg_temp.constella_canonical WHERE height>$1`, n.Height); err != nil {
+			if _, err := tx.ExecContext(h.ctx, h.query(`DELETE FROM pg_temp.constella_canonical WHERE height>$1`), n.Height); err != nil {
 				return err
 			}
+		}
+	}
+	cursor := h.cursor
+	if h.durable {
+		var err error
+		cursor, err = h.updateDurable(tx, n, canonical)
+		if err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -220,6 +252,8 @@ func (h *verifiedHistory) Insert(n *consensus.Node, canonical bool) (result erro
 	if canonical {
 		h.tip, h.height = n.ID, n.Height
 	}
+	h.cursor = cursor
+	h.known++
 	return nil
 }
 
@@ -227,9 +261,9 @@ func (h *verifiedHistory) Canonical(start uint32, limit int) ([]*consensus.Node,
 	if err := h.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := h.conn.QueryContext(h.ctx, `SELECT v.id,v.raw,v.height,v.work,v.tlen,v.p,v.base,v.checksum
+	rows, err := h.conn.QueryContext(h.ctx, h.query(`SELECT v.id,v.raw,v.height, v.work,v.tlen,v.p,v.base,v.checksum
 		FROM pg_temp.constella_canonical c JOIN pg_temp.constella_verified v ON v.id=c.id
-		WHERE c.height >= $1 ORDER BY c.height LIMIT $2`, start, limit)
+		WHERE c.height >= $1 ORDER BY c.height LIMIT $2`), start, limit)
 	if err != nil {
 		h.bad = err
 		return nil, err
@@ -266,6 +300,9 @@ func (h *verifiedHistory) Canonical(start uint32, limit int) ([]*consensus.Node,
 func (h *verifiedHistory) Close() error {
 	if h.conn == nil {
 		return nil
+	}
+	if h.durable {
+		return h.closeDurable()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

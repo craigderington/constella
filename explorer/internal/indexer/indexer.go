@@ -26,6 +26,10 @@ type Indexer struct {
 	peer          *p2p.Client
 	ledger        *consensus.Ledger
 	accounting    *consensus.Accumulator
+	recoverable   bool
+	rawCursor     func() int64
+	storageCheck  func() error
+	recoveryErr   error
 	dirty         bool
 	pendingShares []*consensus.Node
 	lastReq       time.Time
@@ -100,6 +104,9 @@ func (x *Indexer) LoadWithProgress(ctx context.Context, notify func(LoadProgress
 		}
 	}()
 	defer func() { close(stop); <-stopped; report() }()
+	if x.recoverable {
+		return x.loadRecovery(ctx, func(p LoadProgress) { progress.Store(&p) })
+	}
 	processed, err := x.store.StreamRaw(ctx, func(raw []byte, processed, total int) error {
 		if err := x.loadRecord(ctx, raw); err != nil {
 			return err
@@ -219,11 +226,13 @@ func (x *Indexer) onShare(ctx context.Context, raw []byte) {
 		x.syncCursor = m.Share.ID()
 	}
 	if len(added) > 0 {
-		x.pendingShares = append(x.pendingShares, added...)
-		if err := x.store.InsertShares(ctx, x.pendingShares); err != nil {
-			log.Printf("indexer: insert: %v", err)
-		} else {
-			x.pendingShares = nil
+		if !x.recoverable { // durable acceptance already committed the raw rows
+			x.pendingShares = append(x.pendingShares, added...)
+			if err := x.store.InsertShares(ctx, x.pendingShares); err != nil {
+				log.Printf("indexer: insert: %v", err)
+			} else {
+				x.pendingShares = nil
+			}
 		}
 		x.dirty = true
 	}
@@ -239,6 +248,13 @@ func (x *Indexer) onShare(ctx context.Context, raw []byte) {
 
 func (x *Indexer) flush(ctx context.Context) {
 	if !x.dirty {
+		return
+	}
+	if x.recoverable {
+		if err := x.flushRecovery(ctx); err != nil {
+			x.recoveryErr = err
+			log.Printf("indexer: durable recovery held: %v", err)
+		}
 		return
 	}
 	if err := x.chain.Err(); err != nil {
@@ -420,6 +436,9 @@ func (x *Indexer) Run(ctx context.Context) {
 	defer flush.Stop()
 	defer check.Stop()
 	for {
+		if x.recoverable && (x.recoveryErr != nil || x.chain.Err() != nil) {
+			return // lifecycle owner restarts from the last committed checkpoint
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -443,8 +462,17 @@ func (x *Indexer) Run(ctx context.Context) {
 				x.onAcct(ctx, f.Payload)
 			}
 		case <-flush.C:
+			if x.recoverable {
+				if err := x.storageCheck(); err != nil {
+					x.recoveryErr = err
+					return
+				}
+			}
 			x.flush(ctx)
-			x.store.SetMeta(ctx, map[string]string{"peer": fmt.Sprint(x.peer.Connected())})
+			if err := x.store.SetMeta(ctx, map[string]string{"peer": fmt.Sprint(x.peer.Connected())}); err != nil && x.recoverable {
+				x.recoveryErr = err
+				return
+			}
 		case <-check.C:
 			x.flush(ctx)
 			x.startCheck()

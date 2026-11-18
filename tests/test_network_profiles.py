@@ -26,6 +26,7 @@ PROFILES = [
     ("network_mainnet_v4.h", "mainnet", 4, 6, 0x4D345443, 6, "shares.mainnet-v4"),
     ("network_testnet_v5.h", "protocolv5", 5, 5, 0x54355443, 5, "shares.testnet-v5"),
     ("network_mainnet_v5.h", "protocolv5,mainnet", 5, 6, 0x4D355443, 6, "shares.mainnet-v5"),
+    ("network_testnet_recovery_1.h", "protocolv5,recoverytestnet", 5, 5, 0x52355443, 7, "shares.testnet-recovery-1"),
 ]
 
 
@@ -44,9 +45,10 @@ def verify_info(info, profile):
     _, _, version, block, magic, marker, filename = profile
     assert (info["version"], info["block_k"], info["magic"], info["marker"], info["file"]) == (
         version, block, magic, marker, filename)
-    genesis = struct.pack("<II32sQ32sHH32sQ", version, 0, bytes(32), 1790121600,
+    genesis_time = 1793577600 if filename == "shares.testnet-recovery-1" else 1790121600
+    genesis = struct.pack("<II32sQ32sHH32sQ", version, 0, bytes(32), genesis_time,
                           bytes(32), 384, marker, bytes(32), 0)
-    cid = hashlib.blake2b(struct.pack("<IIIQ", version, block, 384, 1790121600), digest_size=32).digest()[:8]
+    cid = hashlib.blake2b(struct.pack("<IIIQ", version, block, 384, genesis_time), digest_size=32).digest()[:8]
     assert info["genesis"] == genesis.hex()
     assert info["genesis_id"] == hashlib.blake2b(genesis, digest_size=32).hexdigest()
     assert info["chain_id"] == cid.hex()

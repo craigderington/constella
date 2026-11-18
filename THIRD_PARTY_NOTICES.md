@@ -3,6 +3,12 @@
 The project MIT license applies to original Constella source. It does not replace
 third-party terms.
 
+- Recovery builds vendor LMDB 0.9.37 under the OpenLDAP Public License 2.8.
+  Upstream source, copyright statements and the verbatim license are preserved
+  under [src/vendor/lmdb](src/vendor/lmdb/LICENSE); `VENDORED.json` records the
+  upstream commit and file hashes. Binary distributions must include that
+  license and applicable copyright statements.
+
 - Vendored Monocypher 4.0.2: its BSD-2-Clause / CC0 notice is preserved at
   [src/vendor/MONOCYPHER-LICENCE.md](src/vendor/MONOCYPHER-LICENCE.md) and in source.
 - Go dependencies: versions in `explorer/go.mod` and `go.sum`; redistributable

@@ -39,7 +39,7 @@ def main():
         result=subprocess.run(['readelf','-lW',str(path)],capture_output=True,text=True,check=True)
         if 'INTERP' in result.stdout:raise ValueError('Dynamic executable: '+name)
         shutil.copy2(path,args.out/name)
-    if (args.out/'constella-testnet-v5').stat().st_size>196608:raise ValueError('Node exceeds size gate')
+    if (args.out/'constella-testnet-v5').stat().st_size>int(run(['make','--no-print-directory','-s','v5-size-limit'])):raise ValueError('Node exceeds size gate')
     for name in ('LICENSE','THIRD_PARTY_NOTICES.md','README.md'):
         shutil.copy2(ROOT/name,args.out/name)
     metadata=json.loads(run(['cargo','metadata','--manifest-path','wallet/Cargo.toml','--locked','--offline','--format-version','1']))
@@ -60,7 +60,11 @@ def main():
             shutil.copy2(resolved,target);record['notices'].append(str(target.relative_to(args.out)))
         inventory.append(record)
     (args.out/'rust-dependencies.json').write_text(json.dumps(inventory,indent=2)+'\n')
-    shutil.copytree(ROOT/'src/vendor',licenses/'Monocypher',ignore=shutil.ignore_patterns('*.c','*.h'))
+    (licenses/'Monocypher').mkdir()
+    shutil.copy2(ROOT/'src/vendor/MONOCYPHER-LICENCE.md',licenses/'Monocypher/MONOCYPHER-LICENCE.md')
+    (licenses/'LMDB').mkdir()
+    shutil.copy2(ROOT/'src/vendor/lmdb/LICENSE',licenses/'LMDB/LICENSE')
+    shutil.copy2(ROOT/'third_party/lmdb/NOTICE',licenses/'LMDB/NOTICE')
     # Include vendored Go notices with their relative module paths.
     for path in (ROOT/'explorer/vendor').rglob('*'):
         if path.is_file() and any(word in path.name.upper() for word in ('LICENSE','LICENCE','COPYING','PATENTS')):

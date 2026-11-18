@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — next-testnet recovery candidate, 2026-11-01
+
+- Persist validated chain/index progress and current accounting in LMDB for v5
+  C nodes and PostgreSQL for Explorer. Resume committed state and outstanding
+  work after restart; retain persistent reorg undo and explicit offline rebuild.
+- Stop on lost storage ownership or damaged/incompatible checkpoints. Bound
+  Explorer connection pooling and serve startup progress until recovery finishes.
+- Require recovery qualification in the next testnet; defer the former November
+  5 mainnet target. No new network identity or deployment is selected by this work.
+
 ## 0.1.0-rc.1 — public testnet release preparation, 2026-10-26
 
 This is the first project-wide release candidate, for existing v5 testnet chain

@@ -90,6 +90,9 @@ func replayFixture(t *testing.T) [][]byte {
 			fixture = "sync-fork.mainnet-v5"
 		}
 	}
+	if proto.NetworkHeader == "network_testnet_recovery_1.h" {
+		fixture = "sync-fork.testnet-recovery-1"
+	}
 	raw, err := os.ReadFile("../../../tests/fixtures/" + fixture)
 	if err != nil {
 		t.Fatal(err)

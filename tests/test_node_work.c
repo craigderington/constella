@@ -15,6 +15,24 @@ static const entry_t *measured_entry(int i) {
     assert(++entry_reads <= read_limit);
     return synthetic ? &synthetic[i] : chain_entry(i);
 }
+/* node.c now requests owned views. Keep synthetic traversal instrumentation
+ * at that API boundary too; chain.h's inline helpers bind the real backend. */
+static int measured_read(int i, chain_view_t *view) {
+    const entry_t *entry = measured_entry(i);
+    if (!entry) return -1;
+    view->entry = *entry;
+    if (entry->ntx) memcpy(view->txs, entry->txs, (size_t)entry->ntx * sizeof *view->txs);
+    if (entry->nsci) memcpy(view->sci, entry->sci, (size_t)entry->nsci * sizeof *view->sci);
+    view->entry.txs = entry->ntx ? view->txs : NULL;
+    view->entry.sci = entry->nsci ? view->sci : NULL;
+    return 0;
+}
+static int measured_header(int i, entry_t *header) {
+    const entry_t *entry = measured_entry(i);
+    if (!entry) return -1;
+    *header = *entry; header->txs = NULL; header->sci = NULL;
+    return 0;
+}
 static int measured_tip(void) { return synthetic ? synthetic_tip : chain_tip(); }
 static void measured_anchor(int par, uint32_t height, uint8_t out[32]) {
     if (synthetic) memcpy(out, synthetic_anchor, 32);
@@ -48,10 +66,14 @@ static void measured_send(int peer, uint8_t type, const void *msg, uint16_t len)
 #define net_send_ready measured_ready
 #define net_peer_session measured_session
 #define chain_entry measured_entry
+#define chain_read measured_read
+#define chain_header measured_header
 #define chain_tip measured_tip
 #define chain_epoch_anchor measured_anchor
 #include "../src/node.c"
 #undef chain_entry
+#undef chain_read
+#undef chain_header
 #undef chain_tip
 #undef chain_epoch_anchor
 #undef chain_count

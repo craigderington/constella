@@ -18,7 +18,6 @@ const (
 	Wheel        = 210
 	ShareK       = 4
 	GenesisBits  = 384
-	GenesisTime  = 1790121600
 	PPLNSN       = 256
 	Coin         = 100000000
 	BlockReward  = 50 * Coin

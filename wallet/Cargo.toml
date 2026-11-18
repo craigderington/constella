@@ -9,6 +9,7 @@ rust-version = "1.88"
 [features]
 default = ["embedded-core"]
 embedded-core = []
+recovery-testnet = []
 
 [dependencies]
 anyhow = "1.0"

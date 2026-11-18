@@ -8,8 +8,7 @@ COPY src ./src
 COPY tests/replay_audit.c ./tests/replay_audit.c
 RUN --network=none if [ "$TARGETARCH" = arm64 ] || [ "$(uname -m)" = aarch64 ]; then \
       export LDFLAGS="-Wl,-z,max-page-size=4096"; export OPT="-Os -fno-unwind-tables"; fi; \
-    make CC=cc constella-mainnet-v5 && \
-    test "$(stat -c %s constella-mainnet-v5)" -le 196608 && \
+    make CC=cc mainnet-size && \
     ./constella-mainnet-v5 --version | grep 'protocol=5 network=mainnet chain=e46fea4617869975'
 RUN --network=none cc -std=c11 -O2 -D_GNU_SOURCE -DCONSTELLA_NETWORK=4 -pthread -Isrc -static \
       -o replay-audit src/blake2b.c src/bn.c src/share.c src/science.c src/sieve.c \
@@ -23,6 +22,7 @@ LABEL org.opencontainers.image.source="https://github.com/craigderington/constel
 COPY --from=build /src/constella-mainnet-v5 /constella
 COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
 COPY src/vendor/MONOCYPHER-LICENCE.md /licenses/Monocypher/
+COPY src/vendor/lmdb/LICENSE third_party/lmdb/NOTICE /licenses/LMDB/
 COPY third_party/runtime/musl /licenses/musl/
 COPY third_party/runtime/gcc /licenses/gcc/
 ENV CONSTELLA_DATA=/data CONSTELLA_MINE=0

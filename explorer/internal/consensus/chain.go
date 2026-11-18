@@ -94,6 +94,22 @@ func NewDiskChain(h History, cacheLimit int) (*Chain, error) {
 	}
 	c.history, c.cacheLimit, c.known = h, cacheLimit, 1
 	c.nodes, c.cacheSlots, c.cacheOrder = map[proto.Hash]*Node{}, map[proto.Hash]*list.Element{}, list.New()
+	if recovery, ok := h.(interface {
+		RecoveryTip() (proto.Hash, int, error)
+	}); ok {
+		tip, known, err := recovery.RecoveryTip()
+		if err != nil || known < 1 {
+			return nil, errors.Join(err, errors.New("invalid recovered history progress"))
+		}
+		if tip != c.Genesis.ID {
+			n, err := c.Lookup(tip)
+			if err != nil || n == nil {
+				return nil, errors.Join(err, errors.New("missing recovered history tip"))
+			}
+			c.Tip = n
+		}
+		c.known = known
+	}
 	return c, nil
 }
 

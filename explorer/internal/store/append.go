@@ -58,6 +58,13 @@ func (s *Store) ApplyAppend(ctx context.Context, base proto.Hash, nodes []*conse
 	if err != nil {
 		return err
 	}
+	var recovery *ledgerCheckpoint
+	if s.recovery {
+		recovery, err = prepareRecoveryAppend(ctx, tx, base, nodes, l, meta)
+		if err != nil {
+			return err
+		}
+	}
 	cache := s.state
 	if cache != nil && hex.EncodeToString(cache.tip.ID[:]) != actual {
 		cache = nil
@@ -67,6 +74,11 @@ func (s *Store) ApplyAppend(ctx context.Context, base proto.Hash, nodes []*conse
 	}
 	if err := setMeta(ctx, tx, meta); err != nil {
 		return err
+	}
+	if recovery != nil {
+		if err := writeCheckpoint(ctx, tx, recovery); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		s.state = nil // ambiguous commit: force complete reconciliation

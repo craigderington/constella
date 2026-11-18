@@ -3,15 +3,18 @@
 #include "science.h"
 #include "params.h"
 #include "vendor/monocypher.h"
+#include "recovery.h"
+#include "util.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <limits.h>
 
 typedef unsigned __int128 u128;
 
-/* An optimization bound, never a consensus/reorg limit. Older reorganizations
- * use transactional full replay. Journals contain only touched accounts. */
+/* An optimization bound, never a consensus/reorg limit. Recovery builds keep
+ * older journals on disk; the legacy reference can use full replay. */
 #define UNDO_KEEP 64
 #define TAIL_N (PPLNS_N > SCI_WINDOW ? PPLNS_N : SCI_WINDOW)
 typedef struct { int index; acct_t before; } acct_undo;
@@ -20,12 +23,18 @@ typedef struct ledger_undo {
     uint64_t escrow, txs, sci_paid;
     uint32_t blocks, sci_claims;
     acct_undo *a;
+#if CONSTELLA_RECOVERY
+    uint8_t root[32];
+#endif
 } ledger_undo;
 typedef struct ledger_cache {
     int tip, tail[TAIL_N];
     uint8_t pay[TAIL_N][SHARE_MAX_SCI];
     sci_seen_t seen;
     ledger_undo *undo[UNDO_KEEP];
+#if CONSTELLA_RECOVERY
+    uint8_t root[32];
+#endif
 } ledger_cache;
 
 static acct_t *touch(ledger_t *L, int index) {
@@ -226,7 +235,9 @@ int ledger_build(ledger_t *L) {
     sci_seen_init(seen);   /* load-bearing: see sci_seen_init()'s comment */
     const uint64_t pool = BLOCK_REWARD * CONSENSUS_PCT / 100;
     for (int j = 1; j < n; j++) {
-        const entry_t *e = chain_entry(path[j]);
+        chain_view_t view;
+        if (chain_read(path[j], &view)) goto fail;
+        const entry_t *e = &view.entry;
         acct_t *a = ledger_acct(L, e->s.miner, 1);
         if (!a || a->shares == UINT32_MAX) goto fail;
         a->shares++;
@@ -240,7 +251,9 @@ int ledger_build(ledger_t *L) {
         if (e->tlen < BLOCK_K) continue;
         int lo = j - PPLNS_N + 1 < 1 ? 1 : j - PPLNS_N + 1, c = 0;
         for (int i = lo; i <= j; i++, c++) {
-            const entry_t *x = chain_entry(path[i]);
+            entry_t header;
+            if (chain_header(path[i], &header)) goto fail;
+            const entry_t *x = &header;
             memcpy(win[c], x->s.miner, 32);
             wt[c] = share_work(x->s.bits);
         }
@@ -250,7 +263,9 @@ int ledger_build(ledger_t *L) {
 
         int slo = j - SCI_WINDOW + 1 < 1 ? 1 : j - SCI_WINDOW + 1, sc = 0;
         for (int i = slo; i <= j; i++) {
-            const entry_t *x = chain_entry(path[i]);
+            chain_view_t other;
+            if (chain_read(path[i], &other)) goto fail;
+            const entry_t *x = &other.entry;
             for (int c = 0; c < x->nsci; c++) {
                 if (!pay[i * SHARE_MAX_SCI + c]) continue;
                 memcpy(scim[sc], x->s.miner, 32);
@@ -275,20 +290,26 @@ static void undo_free(ledger_undo *u) { if (u) { free(u->a); free(u); } }
 
 /* Reconstruct only payout windows and epoch dedup after undo/startup. Starting
  * at the oldest window's epoch boundary preserves duplicates across rollover. */
-static void restore_tail(ledger_cache *c) {
+static int restore_tail(ledger_cache *c) {
     int path[TAIL_N + SCI_EPOCH], n = 0, i = c->tip;
-    uint32_t height = chain_entry(i)->height;
+    entry_t header;
+    if (chain_header(i, &header)) return -1;
+    uint32_t height = header.height;
     uint32_t lo = height >= TAIL_N ? height - TAIL_N + 1 : 1;
     uint32_t start = sci_epoch(lo) + 1;
-    while (chain_entry(i)->height >= start) {
+    while (header.height >= start) {
+        if (n >= TAIL_N + SCI_EPOCH) return -1;
         path[n++] = i;
-        i = chain_entry(i)->parent;
+        i = header.parent;
+        if (chain_header(i, &header)) return -1;
     }
     memset(c->pay, 0, sizeof c->pay);
     sci_seen_init(&c->seen);
     while (n) {
         i = path[--n];
-        const entry_t *e = chain_entry(i);
+        chain_view_t view;
+        if (chain_read(i, &view)) return -1;
+        const entry_t *e = &view.entry;
         unsigned slot = e->height % TAIL_N;
         c->tail[slot] = i;
         memset(c->pay[slot], 0, sizeof c->pay[slot]);
@@ -296,6 +317,7 @@ static void restore_tail(ledger_cache *c) {
             c->pay[slot][j] = (uint8_t)sci_seen_mark(&c->seen, e->s.miner,
                                                         sci_epoch(e->height), e->sci[j].k);
     }
+    return 0;
 }
 
 static void undo_apply(ledger_t *L, const ledger_undo *u) {
@@ -320,7 +342,9 @@ static void restore_index(ledger_t *L) {
 
 static int apply_one(ledger_t *L, int idx) {
     ledger_cache *c = L->cache;
-    const entry_t *e = chain_entry(idx);
+    chain_view_t view;
+    if (chain_read(idx, &view)) return -1;
+    const entry_t *e = &view.entry;
     unsigned slot = e->height % TAIL_N;
     c->tail[slot] = idx;
     memset(c->pay[slot], 0, sizeof c->pay[slot]);
@@ -338,7 +362,9 @@ static int apply_one(ledger_t *L, int idx) {
     int n = 0;
     uint32_t lo = e->height >= PPLNS_N ? e->height - PPLNS_N + 1 : 1;
     for (uint64_t h = lo; h <= e->height; h++) {
-        const entry_t *x = chain_entry(c->tail[h % TAIL_N]);
+        entry_t header;
+        if (chain_header(c->tail[h % TAIL_N], &header)) return -1;
+        const entry_t *x = &header;
         memcpy(owners[n], x->s.miner, 32); weights[n++] = share_work(x->s.bits);
     }
     const uint64_t pool = BLOCK_REWARD * CONSENSUS_PCT / 100;
@@ -348,7 +374,9 @@ static int apply_one(ledger_t *L, int idx) {
     n = 0;
     lo = e->height >= SCI_WINDOW ? e->height - SCI_WINDOW + 1 : 1;
     for (uint64_t h = lo; h <= e->height; h++) {
-        const entry_t *x = chain_entry(c->tail[h % TAIL_N]);
+        chain_view_t other;
+        if (chain_read(c->tail[h % TAIL_N], &other)) return -1;
+        const entry_t *x = &other.entry;
         for (int j = 0; j < x->nsci; j++) if (c->pay[h % TAIL_N][j]) {
             memcpy(owners[n], x->s.miner, 32); weights[n++] = sci_work(x->sci[j].g);
         }
@@ -360,13 +388,17 @@ static int apply_one(ledger_t *L, int idx) {
     return 0;
 }
 
+#if CONSTELLA_RECOVERY
+#include "ledger_lmdb.inc"
+#endif
+
 static int sync_replay(ledger_t *L) {
     ledger_t next = {0};
     if (ledger_build(&next)) { ledger_free(&next); return -1; }
     next.cache = calloc(1, sizeof *next.cache);
     if (!next.cache) { ledger_free(&next); return -1; }
     next.cache->tip = chain_tip();
-    restore_tail(next.cache);
+    if (restore_tail(next.cache)) { ledger_free(&next); return -1; }
     ledger_free(L); *L = next;
     return 0;
 }
@@ -374,32 +406,43 @@ static int sync_replay(ledger_t *L) {
 int ledger_tip(const ledger_t *L) { return L->cache ? L->cache->tip : -1; }
 
 int ledger_sync(ledger_t *L) {
+#if CONSTELLA_RECOVERY
+    if (recovery_enabled()) return durable_ledger_sync(L);
+#endif
     if (!L->cache) return sync_replay(L);
     ledger_cache *c = L->cache;
     int tip = chain_tip(), old = c->tip, fork = tip;
     if (tip == old) return 0;
+    entry_t previous, branch;
     while (old != fork) {
-        if (chain_entry(old)->height >= chain_entry(fork)->height) old = chain_entry(old)->parent;
-        else fork = chain_entry(fork)->parent;
+        if (chain_header(old, &previous) || chain_header(fork, &branch)) return -1;
+        if (previous.height >= branch.height) old = previous.parent;
+        else fork = branch.parent;
     }
     /* Preflight undo availability before mutating any account. */
-    for (int i = c->tip; i != fork; i = chain_entry(i)->parent) {
-        ledger_undo *u = c->undo[chain_entry(i)->height % UNDO_KEEP];
+    for (int i = c->tip; i != fork; i = previous.parent) {
+        if (chain_header(i, &previous)) return -1;
+        ledger_undo *u = c->undo[previous.height % UNDO_KEEP];
         if (!u || u->tip != i) return sync_replay(L);
     }
-    uint32_t count = chain_entry(tip)->height - chain_entry(fork)->height;
+    if (chain_header(tip, &branch) || chain_header(fork, &previous)) return -1;
+    uint32_t count = branch.height - previous.height;
     int *path = count ? malloc((size_t)count * sizeof *path) : NULL;
     if (count && !path) return -1;
     int i = tip;
-    for (uint32_t n = count; n; n--) { path[n - 1] = i; i = chain_entry(i)->parent; }
+    for (uint32_t n = count; n; n--) {
+        if (chain_header(i, &previous)) { free(path); return -1; }
+        path[n - 1] = i; i = previous.parent;
+    }
     if (c->tip != fork) {
         while (c->tip != fork) {
-            unsigned slot = chain_entry(c->tip)->height % UNDO_KEEP;
+            if (chain_header(c->tip, &previous)) { free(path); return -1; }
+            unsigned slot = previous.height % UNDO_KEEP;
             ledger_undo *u = c->undo[slot];
             undo_apply(L, u); undo_free(u); c->undo[slot] = NULL;
         }
         restore_index(L);
-        restore_tail(c);
+        if (restore_tail(c)) { free(path); return -1; }
     }
     for (uint32_t n = 0; n < count; n++) {
         ledger_undo *u = calloc(1, sizeof *u);
@@ -411,10 +454,11 @@ int ledger_sync(ledger_t *L) {
         int result = apply_one(L, path[n]);
         L->record = NULL;
         if (result) {
-            undo_apply(L, u); undo_free(u); restore_index(L); restore_tail(c); free(path); return -1;
+            undo_apply(L, u); undo_free(u); restore_index(L); (void)restore_tail(c); free(path); return -1;
         }
         c->tip = path[n];
-        unsigned slot = chain_entry(c->tip)->height % UNDO_KEEP;
+        if (chain_header(c->tip, &previous)) { undo_free(u); free(path); return -1; }
+        unsigned slot = previous.height % UNDO_KEEP;
         undo_free(c->undo[slot]); c->undo[slot] = u;
     }
     free(path);

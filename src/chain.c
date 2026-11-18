@@ -1,6 +1,7 @@
 #include "chain.h"
 #include "science.h"
 #include "util.h"
+#include "recovery.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -10,22 +11,35 @@
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include <limits.h>
 
 #define MAX_ORPHANS 16384
 #define MAX_ORPHAN_BYTES (16u << 20)
 
 typedef struct { uint8_t *msg; uint16_t len; uint8_t parent[32], id[32]; } orphan_t;
 
+static int nE, tip;
+#if !CONSTELLA_RECOVERY
 static entry_t *E;
-static int nE, capE, tip;
+static int capE;
 static int *canonical, cap_canonical;
 static int32_t *H;
 static uint32_t hcap;
+#endif
 static orphan_t *O;
 static int nO, capO;
 static size_t orphan_bytes;
+#if !CONSTELLA_RECOVERY
 static FILE *db;
+#endif
 static accept_fn on_accept;
+static int (*interrupted)(void);
+void chain_set_interrupt(int (*callback)(void)) { interrupted = callback; }
+int chain_interrupted(void) { return interrupted && interrupted(); }
+
+#if CONSTELLA_RECOVERY
+#include "chain_lmdb.inc"
+#else
 
 static uint32_t hkey(const uint8_t id[32]) { uint32_t k; memcpy(&k, id, 4); return k; }
 
@@ -68,22 +82,62 @@ static int reserve(void) {
     return 0;
 }
 
-const entry_t *chain_entry(int i) { return &E[i]; }
-int chain_count(void) { return nE; }
-int chain_tip(void) { return tip; }
+const entry_t *chain_entry(int i) { return i >= 0 && i < nE ? &E[i] : NULL; }
+int chain_error(void) { return 0; }
 int chain_at_height(uint32_t height) {
     return canonical && height <= E[tip].height ? canonical[height] : -1;
 }
+
+static int save_entry(const entry_t *entry, const uint8_t *msg, size_t len, int is_tip) {
+    tx_t *own = NULL;
+    sci_t *sown = NULL;
+    if (entry->ntx) {
+        own = malloc((size_t)entry->ntx * sizeof *own);
+        if (!own) return -1;
+        memcpy(own, entry->txs, (size_t)entry->ntx * sizeof *own);
+    }
+    if (entry->nsci) {
+        sown = malloc((size_t)entry->nsci * sizeof *sown);
+        if (!sown) { free(own); return -1; }
+        memcpy(sown, entry->sci, (size_t)entry->nsci * sizeof *sown);
+    }
+    if (reserve()) { free(own); free(sown); return -1; }
+    int idx = nE++;
+    E[idx] = *entry; E[idx].txs = own; E[idx].sci = sown;
+    hput(idx);
+    if (is_tip) {
+        tip = idx;
+        for (int i = idx; i >= 0 && canonical[E[i].height] != i; i = E[i].parent)
+            canonical[E[i].height] = i;
+    }
+    if (db) {
+        uint8_t l[2] = {(uint8_t)len, (uint8_t)(len >> 8)};
+        if (fwrite(l, 1, 2, db) != 2 || fwrite(msg, 1, len, db) != len || fflush(db) || fsync(fileno(db))) {
+            log_msg("fatal: cannot durably persist accepted share");
+            abort();
+        }
+    }
+    return 0;
+}
+#endif
+
+int chain_count(void) { return nE; }
+int chain_tip(void) { return tip; }
 int chain_orphans(void) { return nO; }
 
 unsigned chain_next_bits(int parent) {
-    const entry_t *p = &E[parent];
-    int b = p->s.bits;
-    uint32_t h = p->height + 1;
-    if (h % RETARGET_N || p->height < RETARGET_N + 1) return (unsigned)b;
+    entry_t p, ancestor;
+    if (chain_header(parent, &p)) return 0;
+    int b = p.s.bits;
+    uint32_t h = p.height + 1;
+    if (h % RETARGET_N || p.height < RETARGET_N + 1) return (unsigned)b;
     int a = parent;
-    for (int i = 0; i < RETARGET_N; i++) a = E[a].parent;
-    int64_t span = (int64_t)p->s.time - (int64_t)E[a].s.time;
+    for (int i = 0; i < RETARGET_N; i++) {
+        if (chain_header(a, &ancestor)) return 0;
+        a = ancestor.parent;
+    }
+    if (chain_header(a, &ancestor)) return 0;
+    int64_t span = (int64_t)p.s.time - (int64_t)ancestor.s.time;
     int64_t tgt = (int64_t)RETARGET_N * SHARE_SPACING;
     if (span * 2 < tgt)          b += 32;
     else if (span * 5 < tgt * 4) b += 8;
@@ -111,7 +165,10 @@ size_t share_msg(uint8_t *out, size_t cap, const share_t *s, const tx_t *txs, in
 
 size_t chain_msg(int idx, uint8_t *out, size_t cap) {
     if (idx < 0 || idx >= nE) return 0;
-    return share_msg(out, cap, &E[idx].s, E[idx].txs, E[idx].ntx, E[idx].sci, E[idx].nsci);
+    chain_view_t view;
+    if (chain_read(idx, &view)) return 0;
+    entry_t *entry = &view.entry;
+    return share_msg(out, cap, &entry->s, entry->txs, entry->ntx, entry->sci, entry->nsci);
 }
 
 /* The anchor is the ancestor of this share at its epoch height — a strict
@@ -123,12 +180,18 @@ size_t chain_msg(int idx, uint8_t *out, size_t cap) {
 void chain_epoch_anchor(int par, uint32_t height, uint8_t out[32]) {
     uint32_t want = sci_epoch(height);
     int a = par;
-    while (a >= 0 && E[a].height > want) a = E[a].parent;
+    entry_t ancestor;
+    while (a >= 0) {
+        if (chain_header(a, &ancestor)) { memset(out, 0, 32); return; }
+        if (ancestor.height <= want) break;
+        a = ancestor.parent;
+    }
     /* a<0 fallback is unreachable in practice: accept() enforces
      * height == parent->height + 1 on every entry, so the walk always halts
      * exactly at the entry whose height equals `want` (genesis, height 0,
      * halts it in every case since want >= 0). Kept as a guard anyway. */
-    memcpy(out, E[a < 0 ? 0 : a].id, 32);
+    if (a < 0 && chain_header(0, &ancestor)) { memset(out, 0, 32); return; }
+    memcpy(out, ancestor.id, 32);
 }
 
 /* The root is the cheap, parent-independent payload commitment. Checking it
@@ -146,11 +209,15 @@ static int payload_root_check(const share_t *s, const tx_t *txs, int ntx,
 /* Stateless checks + work. Balance/nonce validity is decided later by ledger replay. */
 static int accept(const share_t *s, const tx_t *txs, int ntx, const sci_t *sci, int nsci,
                   const uint8_t *msg, size_t len, const uint8_t id[32], int par, int64_t now) {
-    const entry_t *p = &E[par];
+    entry_t parent, best;
+    if (chain_header(par, &parent) || chain_header(tip, &best)) return CH_ERROR;
+    const entry_t *p = &parent;
     if (s->version != SHARE_VERSION || s->height != p->height + 1) return CH_INVALID;
     if (SHARE_VERSION >= 4 && s->rsv != NETWORK_MARKER) return CH_INVALID;
     if (s->time > (uint64_t)INT64_MAX) return CH_INVALID;
-    if (s->bits != chain_next_bits(par)) return CH_INVALID;
+    unsigned bits = chain_next_bits(par);
+    if (chain_error()) return CH_ERROR;
+    if (s->bits != bits) return CH_INVALID;
     if (now > 0 && s->time > (uint64_t)now && s->time - (uint64_t)now > MAX_FUTURE) return CH_INVALID;
     if (s->time < p->s.time && p->s.time - s->time > 600) return CH_INVALID;
     if (payload_root_check(s, txs, ntx, sci, nsci)) return CH_INVALID;
@@ -165,49 +232,21 @@ static int accept(const share_t *s, const tx_t *txs, int ntx, const sci_t *sci, 
         uint8_t anchor[32];
         bn sbase;
         chain_epoch_anchor(par, s->height, anchor);
+        if (chain_error()) return CH_ERROR;
         sci_region(&sbase, anchor, s->miner);
         if (sci_check_list(&sbase, sci, nsci)) return CH_INVALID;
     }
 
-    tx_t *own = NULL;
-    if (ntx) {
-        own = malloc((size_t)ntx * sizeof *own);
-        if (!own) return CH_ERROR;
-        memcpy(own, txs, (size_t)ntx * sizeof *own);
-    }
-    sci_t *sown = NULL;
-    if (nsci) {
-        sown = malloc((size_t)nsci * sizeof *sown);
-        if (!sown) { free(own); return CH_ERROR; }
-        memcpy(sown, sci, (size_t)nsci * sizeof *sown);
-    }
-    if (reserve()) { free(own); free(sown); return CH_ERROR; }
-    int idx = nE++;
-    entry_t *e = &E[idx];
-    e->s = *s; memcpy(e->id, id, 32);
-    e->parent = par; e->height = E[par].height + 1;
-    e->tlen = (uint8_t)tl; e->ntx = (uint8_t)ntx; e->txs = own;
-    e->nsci = (uint8_t)nsci; e->sci = sown;
+    if (nE == INT_MAX) return CH_ERROR;
+    int idx = nE;
+    entry_t entry = {.s = *s, .parent = par, .height = s->height,
+        .tlen = (uint8_t)tl, .ntx = (uint8_t)ntx, .nsci = (uint8_t)nsci,
+        .txs = (tx_t *)txs, .sci = (sci_t *)sci};
+    memcpy(entry.id, id, 32);
     uint64_t sw = share_work(s->bits);
-    e->work = E[par].work > UINT64_MAX - sw ? UINT64_MAX : E[par].work + sw;
-    hput(idx);
-
-    int is_tip = 0;
-    if (e->work > E[tip].work || (e->work == E[tip].work && memcmp(id, E[tip].id, 32) < 0)) {
-        tip = idx; is_tip = 1;
-        /* Update just the changed suffix. Request handlers can now resolve
-         * locators and bounded response windows without allocating history. */
-        for (int i = idx; i >= 0 && canonical[E[i].height] != i; i = E[i].parent)
-            canonical[E[i].height] = i;
-    }
-    if (db) {
-        uint8_t l[2] = {(uint8_t)len, (uint8_t)(len >> 8)};
-        if (fwrite(l, 1, 2, db) != 2 || fwrite(msg, 1, len, db) != len ||
-            fflush(db) || fsync(fileno(db))) {
-            log_msg("fatal: cannot durably persist accepted share");
-            abort();
-        }
-    }
+    entry.work = p->work > UINT64_MAX - sw ? UINT64_MAX : p->work + sw;
+    int is_tip = entry.work > best.work || (entry.work == best.work && memcmp(id, best.id, 32) < 0);
+    if (save_entry(&entry, msg, len, is_tip)) return CH_ERROR;
     if (on_accept) on_accept(idx, is_tip);
     return is_tip ? CH_TIP : CH_ACCEPT;
 }
@@ -237,7 +276,9 @@ static int submit_one(const uint8_t *msg, size_t len, uint8_t missing[32], int64
         (now > 0 && s.time > (uint64_t)now && s.time - (uint64_t)now > MAX_FUTURE)) return CH_INVALID;
     share_id(id, &s);
     if (chain_find(id) >= 0) return CH_DUP;
+    if (chain_error()) return CH_ERROR;
     int par = chain_find(s.prev);
+    if (chain_error()) return CH_ERROR;
     if (par >= 0) return accept(&s, txs, ntx, sci, nsci, msg, len, id, par, now);
 
     memcpy(missing, s.prev, 32);
@@ -299,11 +340,13 @@ static int resolve_orphans(const uint8_t first[32], int64_t now) {
     return 0;
 }
 
+#if !CONSTELLA_RECOVERY
 static void clear_orphans(void) {
     for (int i = 0; i < nO; i++) free(O[i].msg);
     nO = 0;
     orphan_bytes = 0;
 }
+#endif
 
 int chain_submit(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t now) {
     uint8_t id[32];
@@ -313,33 +356,48 @@ int chain_submit(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t no
 }
 
 int chain_path(int **out) {
-    int n = (int)E[tip].height + 1;
-    int *p = malloc((size_t)n * sizeof *p);
-    if (!p) return -1;
-    for (int i = tip, j = n - 1; j >= 0; i = E[i].parent, j--) p[j] = i;
-    *out = p;
-    return n;
-}
-
-/* Dense for the last 10 shares, then exponentially sparser, always ending at genesis. */
-int chain_locator(uint8_t (*out)[32], int max) {
-    int n = 0, i = tip, step = 1;
-    while (i >= 0 && n < max - 1) {
-        memcpy(out[n++], E[i].id, 32);
-        if (n >= 10) step *= 2;
-        for (int k = 0; k < step && i >= 0; k++) i = E[i].parent;
+    entry_t entry;
+    if (chain_header(tip, &entry) || entry.height >= INT_MAX) return -1;
+    int n = (int)entry.height + 1;
+    int *path = malloc((size_t)n * sizeof *path);
+    if (!path) return -1;
+    int idx = tip;
+    for (int j = n - 1; j >= 0; j--) {
+        if (chain_header(idx, &entry) || entry.height != (uint32_t)j) { free(path); return -1; }
+        path[j] = idx; idx = entry.parent;
     }
-    memcpy(out[n++], E[0].id, 32);
+    *out = path;
     return n;
 }
 
+/* Same locator entries as the legacy walk, including its genesis duplicates,
+ * but each exponential skip uses the canonical height index directly. */
+int chain_locator(uint8_t (*out)[32], int max) {
+    if (!out || max < 1) return 0;
+    int n = 0, idx = tip;
+    uint64_t step = 1;
+    entry_t entry;
+    while (idx >= 0 && n < max - 1) {
+        if (chain_header(idx, &entry)) return 0;
+        memcpy(out[n++], entry.id, 32);
+        if (n >= 10) step *= 2;
+        if (step > entry.height) break;
+        idx = chain_at_height(entry.height - (uint32_t)step);
+        if (idx < 0) return 0;
+    }
+    if (chain_header(0, &entry)) return 0;
+    memcpy(out[n++], entry.id, 32);
+    return n;
+}
+
+#if !CONSTELLA_RECOVERY
 int chain_init(const char *dir, accept_fn cb) {
     share_t g = {0};
     uint8_t gid[32], miss[32], msg[SHARE_MSG_MAX], l[2];
     if (db || (mkdir(dir, 0700) && errno != EEXIST)) return -1;
     int directory = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (directory < 0) return -1;
-    const char *files[] = {"shares.v3", "shares.testnet-v4", "shares.mainnet-v4", "shares.testnet-v5", "shares.mainnet-v5"};
+    const char *files[] = {"shares.v3", "shares.testnet-v4", "shares.mainnet-v4", "shares.testnet-v5", "shares.mainnet-v5", "shares.testnet-recovery-1"};
     for (unsigned i = 0; i < sizeof files / sizeof *files; i++) {
         if (!strcmp(files[i], CHAIN_FILE)) continue;
         struct stat foreign;
@@ -372,6 +430,7 @@ int chain_init(const char *dir, accept_fn cb) {
     off_t good = 0;
     int damaged = 0, local_error = 0;
     for (;;) {
+        if (chain_interrupted()) { local_error = 1; break; }
         size_t n = fread(l, 1, 2, f);
         if (!n) { if (ferror(f)) local_error = 1; break; }
         if (n != 2) {
@@ -428,3 +487,7 @@ int chain_init(const char *dir, accept_fn cb) {
     log_msg("chain: loaded %d shares, height %u", loaded, E[tip].height);
     return 0;
 }
+
+#else
+int chain_init(const char *directory, accept_fn callback) { return lmdb_chain_init(directory, callback); }
+#endif

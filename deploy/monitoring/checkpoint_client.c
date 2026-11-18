@@ -46,20 +46,31 @@ int main(int argc, char **argv) {
     rc = 1;
     if (net_client_wait(&c, MSG_HELLO, msg, &len) || len != 32) goto done;
     memcpy(tip, msg, 32);
-    if (net_client_send(&c, MSG_GETSHARE, tip, 32)) goto done;
-    share_t header;
-    int found = 0;
-    for (int i = 0; i < 64; ++i) {
-        if (net_client_wait(&c, MSG_SHARE, msg, &len) || len < SHARE_SIZE) goto done;
-        if (share_deser(&header, msg)) goto done;
-        share_id(hash, &header);
-        if (!memcmp(hash, tip, 32)) { found = 1; break; }
+    /* Genesis is compiled into the network; GETSHARE intentionally serves
+     * only validated non-genesis records. Require this exact genesis hash,
+     * zero account state and the same final HELLO when bootstrapping. */
+    share_t header = {0};
+    header.version = SHARE_VERSION; header.rsv = NETWORK_MARKER;
+    header.bits = GENESIS_BITS; header.time = GENESIS_TIME;
+    share_id(hash, &header);
+    int genesis_tip = !memcmp(hash, tip, 32);
+    int found = genesis_tip;
+    if (!genesis_tip) {
+        if (net_client_send(&c, MSG_GETSHARE, tip, 32)) goto done;
+        for (int i = 0; i < 64; ++i) {
+            if (net_client_wait(&c, MSG_SHARE, msg, &len) || len < SHARE_SIZE) goto done;
+            if (share_deser(&header, msg)) goto done;
+            share_id(hash, &header);
+            if (!memcmp(hash, tip, 32)) { found = header.height > 0; break; }
+        }
     }
     if (!found || header.version != SHARE_VERSION || header.rsv != NETWORK_MARKER) goto done;
     for (int i = 0; i < argc-2; ++i) {
         if (net_client_send(&c, MSG_GETACCT, addresses[i], 32) ||
             net_client_wait(&c, MSG_ACCT, msg, &len) || len != 28) goto done;
         if (le32(msg+24) != header.height) { rc = 3; goto done; }
+        if (genesis_tip)
+            for (int j = 0; j < 28; j++) if (msg[j]) goto done;
         memcpy(rows[i], msg, 28);
     }
     /* A locator at the sampled tip asks for any subsequent records and a new

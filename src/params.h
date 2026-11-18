@@ -21,6 +21,8 @@
 #include "network_testnet_v5.h"
 #elif CONSTELLA_NETWORK == 4
 #include "network_mainnet_v5.h"
+#elif CONSTELLA_NETWORK == 5
+#include "network_testnet_recovery_1.h"
 #else
 #error "unknown CONSTELLA_NETWORK"
 #endif
@@ -40,7 +42,9 @@
 #define K_MAX          (1ULL << 40)    /* offset bound: work is tied to seed */
 
 #define GENESIS_BITS   384
-#define GENESIS_TIME   1790121600ULL   /* 2026-09-23 00:00 UTC */
+#ifndef GENESIS_TIME
+#define GENESIS_TIME   1790121600ULL   /* historical profiles only */
+#endif
 #define BITS_MIN       64
 #define BITS_MAX       1024
 #define RETARGET_N     32              /* shares per retarget window */

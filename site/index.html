@@ -435,11 +435,11 @@ footer p{max-width:62ch}
 
     <div class="meter">
       <div class="m">
-        <div class="mv">≤192 KiB</div>
+        <div class="mv">≤288 KiB</div>
         <div class="mk">the whole binary</div>
         <p>Statically linked against <b>musl</b> and stripped. <span class="mono">ldd</span>
           reports “not a dynamic executable” — there is no libc to install, no runtime, no
-          interpreter. It is one file, with a 192 KiB node build gate. Release qualification checks each architecture separately.</p>
+          interpreter. The unreleased LMDB recovery candidate has a measured 288 KiB build gate; the frozen release retains its 192 KiB gate. Each architecture requires separate qualification.</p>
       </div>
       <div class="m">
         <div class="mv">~110–120 MiB</div>
@@ -553,7 +553,7 @@ curl -fsS https://explorer.catasterism.xyz/</pre>
       <div><dt>Share spacing</dt><dd>4 s target</dd></div>
       <div><dt>Payout</dt><dd>PPLNS over 256 shares</dd></div>
       <div><dt>Reward split</dt><dd>30% chain · 70% science</dd></div>
-      <div><dt>Node binary</dt><dd>≤192 KiB, static, musl</dd></div>
+      <div><dt>Recovery candidate node</dt><dd>≤288 KiB, static, musl</dd></div>
       <div><dt>Memory and storage</dt><dd>grow with retained history; long-term capacity work remains open</dd></div>
       <div><dt>Network</dt><dd>testnet v5 · 2094b0868a27b032</dd></div>
     </dl>
