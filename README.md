@@ -1,11 +1,17 @@
 # Constella
 
-**Recovery testnet launch packet:** the fresh network is `testnet-recovery-1`,
-chain `743c9132822e62ea`. Follow the [Craig-run launch guide](docs/testnet-recovery-1.md)
-for isolated storage, matching artifacts, backup verification and held mining.
-The historical v5 commands and release records below retain their original
-identity for recovery/rollback; they do not start the new network. Production
-cutover has not been executed by the coding agent.
+**Live network:** recovery testnet 1, chain `743c9132822e62ea`, public P2P port
+7044. Test coins have no monetary value. Mainnet preparation is underway;
+mainnet is not launched or approved, and Constella has not been independently
+audited. Paid external review is no longer a launch prerequisite.
+
+Start with the [new node operator guide](docs/node-operator.md),
+[whitepaper draft](docs/whitepaper.md), [launch status](docs/pre-mainnet-status.md)
+and [mainnet requirements](docs/mainnet-readiness.md).
+The immutable November 2 recovery-testnet packet remains the deployed baseline.
+New self-contained node kits are prepared locally; authenticated publication is
+still a maintainer step. The [original launch guide](docs/testnet-recovery-1.md)
+records Craig's deployment, not a requirement to own his private launch files.
 
 Constella is an experimental cryptocurrency that searches for prime
 constellations and prime gaps. A small C node validates a sharechain; mining
@@ -13,8 +19,8 @@ shares participate in work-weighted PPLNS payouts. A Go/PostgreSQL Explorer
 independently checks consensus and accounting. A standalone Rust wallet signs
 transactions locally.
 
-**Current network: public testnet v5, chain `2094b0868a27b032`.** Test coins have
-no monetary value. The `0.1.0-rc.1` release candidate is for this testnet.
+**Historical v5 release:** chain `2094b0868a27b032` is retired. The
+`0.1.0-rc.1` records and root Compose profile below retain that identity.
 Mainnet is not launched or approved. Testnet protocol version 5, project release
 v0.1 and wallet component v0.3.1 are separate version numbers.
 
@@ -23,35 +29,35 @@ v0.1 and wallet component v0.3.1 are separate version numbers.
 - [Release qualification and deployment inventory](docs/release-v0.1.md)
 - [Security policy](SECURITY.md) · [Mainnet requirements](docs/mainnet-readiness.md)
 
-## Run a validation-only testnet node
+## Join the live recovery testnet
 
-Requirements: Linux containers, Docker Engine with Compose v2 or later, and
-outbound access to the public bootstrap peer. Linux AMD64 and ARM64 are the
-node architectures; release evidence lists which artifacts were actually tested.
+Obtain the native Linux AMD64 or ARM64 node kit and its archive/manifest hashes
+through the authenticated maintainer channel. In its extracted directory:
 
 ```sh
-git clone https://github.com/craigderington/constella.git
-cd constella
-docker compose up --build -d node
-docker compose logs --tail 30 node
-docker compose exec -T node /constella --version
+sha256sum manifest.json
+python3 node-kit.py verify
+python3 node-kit.py init --peer explorer.catasterism.xyz:7044 --state ../constella-node-state
+python3 node-kit.py start --state ../constella-node-state
+python3 node-kit.py status --state ../constella-node-state
+python3 node-kit.py logs --state ../constella-node-state
 ```
 
-Expect `protocol=5 network=testnet chain=2094b0868a27b032`. The node validates
-and relays with `CONSTELLA_MINE=0`, creates a persistent networking identity,
-and synchronizes from `explorer.catasterism.xyz:7043`. This mode does not need
-a temperature sensor or create a spending wallet. P2P is published only on
-loopback by default. To accept inbound peers, configure an explicit public
-advertised endpoint, firewall and binding in your private `.env`.
+Compare the manifest hash with its authenticated value. Expect chain
+`743c9132822e62ea`, validation-only mode and progressing synchronization. Keep
+the same persistent volume and original kit when stopping or restarting. These
+kits do not require a spending wallet, sensors, Explorer or database. See the
+[operator guide](docs/node-operator.md) for requirements, backup and upgrade.
 
-Node data lives in a project-specific Docker volume. Keep it and its identity
-when restarting or upgrading. Use `docker compose stop node` for a clean stop.
-Never delete volumes to fix synchronization; preserve evidence and diagnose first.
-The unreleased recovery candidate restores durable validated state on ordinary
-restart. Old flat-file data needs an explicit offline reindex on a preserved
-copy; it is not silently migrated. The frozen release and existing deployments
-still replay proofs on restart (observed 60–69 minutes around 400,000 shares on
-one-CPU homelab nodes). See [recovery operations and qualification](docs/recovery.md).
+The root `docker compose up` profile still targets retired port 7043 and chain
+2094b0868a27b032; it is retained for historical regression/recovery, not live
+onboarding. Do not use historical commands to join recovery testnet or mainnet.
+
+## Historical build and wallet commands
+
+The following v5 commands retain the old release identity. Explicit recovery
+builds use `make constella-testnet-recovery-1 checkpoint-client-recovery-1`.
+Mainnet candidates use separate build profiles and storage; see the launch status.
 
 ## Build from source
 

@@ -12,40 +12,64 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
-#[cfg(not(feature = "recovery-testnet"))]
+#[cfg(all(feature = "mainnet", feature = "recovery-testnet"))]
+compile_error!("Select exactly one wallet network: mainnet or recovery-testnet");
+#[cfg(not(any(feature = "recovery-testnet", feature = "mainnet")))]
 pub const CHAIN: &str = "2094b0868a27b032";
-#[cfg(feature = "recovery-testnet")]
+#[cfg(all(feature = "recovery-testnet", not(feature = "mainnet")))]
 pub const CHAIN: &str = "743c9132822e62ea";
-pub const NETWORK: &str = if cfg!(feature = "recovery-testnet") {
+#[cfg(feature = "mainnet")]
+pub const CHAIN: &str = "e46fea4617869975";
+pub const NETWORK: &str = if cfg!(feature = "mainnet") {
+    "mainnet-v5"
+} else if cfg!(feature = "recovery-testnet") {
     "testnet-recovery-1"
 } else {
     "testnet-v5"
 };
-pub const KEY_PATH: &str = if cfg!(feature = "recovery-testnet") {
+pub const KEY_PATH: &str = if cfg!(feature = "mainnet") {
+    ".constella-mainnet-v5/wallet.key"
+} else if cfg!(feature = "recovery-testnet") {
     ".constella-testnet-recovery-1/wallet.key"
 } else {
     ".constella-testnet-v5/wallet.key"
 };
-pub const STATE_PATH: &str = if cfg!(feature = "recovery-testnet") {
+pub const STATE_PATH: &str = if cfg!(feature = "mainnet") {
+    ".local/share/constella-wallet-mainnet-v5"
+} else if cfg!(feature = "recovery-testnet") {
     ".local/share/constella-wallet-recovery-1"
 } else {
     ".local/share/constella-wallet-v5"
 };
-pub const MINING_STATE_PATH: &str = if cfg!(feature = "recovery-testnet") {
+pub const MINING_STATE_PATH: &str = if cfg!(feature = "mainnet") {
+    ".local/share/constella-wallet-mining-mainnet-v5"
+} else if cfg!(feature = "recovery-testnet") {
     ".local/share/constella-wallet-mining-recovery-1"
 } else {
     ".local/share/constella-wallet-mining-v5"
 };
-pub const DEFAULT_PEER: &str = if cfg!(feature = "recovery-testnet") {
+pub const DEFAULT_PEER: &str = if cfg!(feature = "mainnet") {
+    ""
+} else if cfg!(feature = "recovery-testnet") {
     "explorer.catasterism.xyz:7044"
 } else {
     "explorer.catasterism.xyz:7043"
 };
 // Enable history explicitly after Craig switches the public Explorer endpoint.
-pub const DEFAULT_EXPLORER: &str = if cfg!(feature = "recovery-testnet") {
+pub const DEFAULT_EXPLORER: &str = if cfg!(any(feature = "recovery-testnet", feature = "mainnet")) {
     ""
 } else {
     "https://explorer.catasterism.xyz"
+};
+pub const COIN_LABEL: &str = if cfg!(feature = "mainnet") {
+    "mainnet coins (prelaunch candidate; unaudited)"
+} else {
+    "testnet coins"
+};
+pub const DESCRIPTION: &str = if cfg!(feature = "mainnet") {
+    "Constella mainnet wallet candidate — unaudited; explicit node required"
+} else {
+    "Constella testnet wallet — no Docker or local miner required"
 };
 pub const COIN: u64 = 100_000_000;
 pub fn amount(s: &str) -> Result<u64> {
@@ -373,6 +397,10 @@ impl Wallet {
             for k in ["amount", "fee", "nonce", "height"] {
                 ensure!(row[k].is_u64(), "Invalid transaction value");
             }
+            ensure!(
+                number(&row["height"])? <= height,
+                "Transaction height is ahead of Explorer tip"
+            );
             ensure!(row["status"].is_string(), "Invalid transaction status");
         }
         let fresh_nonce = if self.view.node_error.is_empty() {
@@ -399,6 +427,7 @@ impl Wallet {
                 }
             } else if let Some(h) = row {
                 if h["status"] == "applied"
+                    && (!cfg!(feature = "mainnet") || fresh_nonce.is_some())
                     && ["from", "to"].iter().all(|k| h[k] == r[k])
                     && ["amount", "fee", "nonce"]
                         .iter()
@@ -514,7 +543,10 @@ impl Wallet {
             "Invalid signed transaction; nothing broadcast"
         );
         tx["status"] = json!("saved");
-        tx["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+        tx["created_at"] = json!(
+            time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)?
+        );
         self.store.data["receipts"]
             .as_array_mut()
             .unwrap()

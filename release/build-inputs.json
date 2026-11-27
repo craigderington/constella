@@ -162,7 +162,7 @@
       ],
       "support": "Alpine main supported until 2027-05-01",
       "support_source": "https://alpinelinux.org/releases/",
-      "reason": "Preserve the existing -Os and hardening policy within the cross-architecture 192 KiB gate."
+      "reason": "Preserve -Os and all hardening. November 1 LMDB recovery measurements: AMD64 248184 bytes, ARM64 260304 bytes; v5 gate 288 KiB. Native ARM runtime qualification remains required."
     }
   },
   "actions": {

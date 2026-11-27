@@ -6,9 +6,11 @@ WORKDIR /src
 COPY Makefile ./
 COPY src ./src
 COPY tests/replay_audit.c ./tests/replay_audit.c
+COPY tools/recovery.c ./tools/recovery.c
+COPY deploy/monitoring/checkpoint_client.c ./deploy/monitoring/checkpoint_client.c
 RUN --network=none if [ "$TARGETARCH" = arm64 ] || [ "$(uname -m)" = aarch64 ]; then \
       export LDFLAGS="-Wl,-z,max-page-size=4096"; export OPT="-Os -fno-unwind-tables"; fi; \
-    make CC=cc mainnet-size && \
+    make CC=cc mainnet-size constella-recovery-mainnet-v5 checkpoint-client-mainnet-v5 && \
     ./constella-mainnet-v5 --version | grep 'protocol=5 network=mainnet chain=e46fea4617869975'
 RUN --network=none cc -std=c11 -O2 -D_GNU_SOURCE -DCONSTELLA_NETWORK=4 -pthread -Isrc -static \
       -o replay-audit src/blake2b.c src/bn.c src/share.c src/science.c src/sieve.c \

@@ -1,4 +1,9 @@
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_MAINNET").is_some()
+        && std::env::var_os("CARGO_FEATURE_RECOVERY_TESTNET").is_some()
+    {
+        panic!("Select exactly one wallet network: mainnet or recovery-testnet");
+    }
     println!("cargo:rerun-if-changed=backend.c");
     println!("cargo:rerun-if-changed=../src");
     if std::env::var_os("CARGO_FEATURE_EMBEDDED_CORE").is_none() {
@@ -9,7 +14,9 @@ fn main() {
         .include("../src")
         .define(
             "CONSTELLA_NETWORK",
-            if std::env::var_os("CARGO_FEATURE_RECOVERY_TESTNET").is_some() {
+            if std::env::var_os("CARGO_FEATURE_MAINNET").is_some() {
+                "4"
+            } else if std::env::var_os("CARGO_FEATURE_RECOVERY_TESTNET").is_some() {
                 "5"
             } else {
                 "3"

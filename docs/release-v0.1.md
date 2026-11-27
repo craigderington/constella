@@ -112,8 +112,11 @@ Prepare a dedicated operator upgrade packet pinned to reviewed images, current
 Compose project/files and actual resource limits. Preserve volumes, original
 images, configuration and backups. Recreate only the intended service. Compare
 network/full-tip/account checks and public API freshness after any replay.
-Rollback uses the exact previous compatible image/configuration with retained
-data; it may need another long replay. Never wipe history or shrink a running
+For the unreleased durable recovery candidate, use the separate
+[backup/rebuild/rollback procedure](recovery.md). Legacy binaries cannot read
+LMDB-only history; never downgrade those directories in place. A legacy release
+rollback uses the exact previous compatible image/configuration and compatible
+backup; it may need another long replay. Never wipe history or shrink a running
 Explorer to an old 640 MiB profile. A binary rollback cannot undo public funds
 transfers or reverse a consensus fork.
 

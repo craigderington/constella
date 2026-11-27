@@ -338,7 +338,7 @@ fn terminal_layouts_and_confirmation_gate() {
         "Total:",
         "Sign and send",
         &"aa".repeat(32),
-        &"bb".repeat(32),
+        &crate::payment_address::display(&"bb".repeat(32)),
         CHAIN,
     ] {
         assert!(screen.contains(s), "missing {s}: {screen}");
@@ -390,13 +390,17 @@ fn real_core_lost_ack_recovery_through_rust_model() {
     let port = sock.local_addr().unwrap().port();
     drop(sock);
     let mut peer = Child(
-        Command::new(root.join("wallet/tests/peer-test"))
-            .arg(port.to_string())
-            .arg("drop")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+        Command::new(
+            std::env::var_os("CONSTELLA_WALLET_TEST_PEER")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join("wallet/tests/peer-test")),
+        )
+        .arg(port.to_string())
+        .arg("drop")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(),
     );
     let node = format!("localhost:{port}");
     let mut ready = false;
@@ -422,8 +426,20 @@ fn real_core_lost_ack_recovery_through_rust_model() {
     let review = wallet.review(&"bb".repeat(32), "1", "0.001").unwrap();
     let tx = wallet.send(&review).unwrap();
     assert_eq!(tx["status"], "unknown");
+    // Blank-device restore preserves the actual key and exact signed receipt.
+    let backup = tmp.path().join("offline-wallet.key");
+    wallet.backup(&backup).unwrap();
+    let restored = tmp.path().join("blank-device");
+    crate::store::private_dir(&restored).unwrap();
+    fs::copy(directory.join("state.json"), restored.join("state.json")).unwrap();
+    let restored_key = restored.join("wallet.key");
+    fs::copy(backup, &restored_key).unwrap();
     drop(std::mem::replace(&mut wallet.store, Store::memory()));
-    wallet.store = Store::open(directory).unwrap();
+    wallet.store = Store::open(restored).unwrap();
+    wallet
+        .open(restored_key, wallet.view.peer.clone(), String::new(), false)
+        .unwrap();
+    assert_eq!(wallet.view.address, addr);
     assert!(wallet.review(&"bb".repeat(32), "1", "0.001").is_err());
     let retry = wallet.retry(model::text(&tx, "id")).unwrap();
     assert_eq!(retry["status"], "duplicate");
@@ -530,13 +546,13 @@ fn mining_transfer_prefills_personal_address_and_still_requires_confirmation() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(screen.contains("Transfer mining rewards"));
-    assert!(screen.contains(&"bb".repeat(32)));
+    assert!(screen.contains(&crate::payment_address::display(&"bb".repeat(32))));
     ui.key(key(KeyCode::Tab), size).unwrap();
     ui.key(key(KeyCode::Char('1')), size).unwrap();
     ui.key(key(KeyCode::Tab), size).unwrap();
     ui.key(key(KeyCode::Tab), size).unwrap();
     assert!(
-        matches!(ui.key(key(KeyCode::Enter),size).unwrap(),Some(ui::Action::Review(to,amount,_)) if to=="bb".repeat(32) && amount=="1")
+        matches!(ui.key(key(KeyCode::Enter),size).unwrap(),Some(ui::Action::Review(to,amount,_)) if to==crate::payment_address::display(&"bb".repeat(32)) && amount=="1")
     );
     ui.review = Some(f.review());
     ui.test_confirm("");
@@ -566,4 +582,69 @@ fn mining_receipt_migration_keeps_pending_transactions_and_locking() {
     assert!(mining.import_mining(&personal, &"bb".repeat(32)).is_err());
     assert!(Store::open(directory).is_err());
     assert_eq!(f.wallet.store.data, personal);
+}
+
+#[test]
+fn selected_network_has_separate_keys_receipts_and_labels() {
+    use model::{DEFAULT_EXPLORER, DEFAULT_PEER, KEY_PATH, MINING_STATE_PATH, NETWORK, STATE_PATH};
+    assert!(KEY_PATH.contains(if cfg!(feature = "mainnet") {
+        "mainnet"
+    } else {
+        "testnet"
+    }));
+    assert!(MINING_STATE_PATH.contains("mining"));
+    assert_ne!(STATE_PATH, MINING_STATE_PATH);
+    for chain in ["2094b0868a27b032", "743c9132822e62ea", "e46fea4617869975"] {
+        let mut state = Store::memory().data;
+        state["chain_id"] = json!(chain);
+        assert_eq!(Store::validate(&state).is_ok(), chain == CHAIN);
+    }
+    if cfg!(feature = "mainnet") {
+        assert_eq!(CHAIN, "e46fea4617869975");
+        assert_eq!(NETWORK, "mainnet-v5");
+        assert!(STATE_PATH.contains("mainnet"));
+        assert!(MINING_STATE_PATH.contains("mainnet"));
+        assert!(DEFAULT_PEER.is_empty());
+        assert!(DEFAULT_EXPLORER.is_empty());
+    }
+}
+
+#[cfg(feature = "mainnet")]
+#[test]
+fn mainnet_ui_requires_checksummed_recipient_before_account_or_signing_access() {
+    let mut f = Fixture::new();
+    let raw = "bb".repeat(32);
+    assert!(
+        ui::perform(
+            &mut f.wallet,
+            ui::Action::Review(raw.clone(), "1".into(), "0.001".into())
+        )
+        .is_err()
+    );
+    assert!(f.state.lock().unwrap().calls.is_empty());
+    let encoded = crate::payment_address::encode(&raw).unwrap();
+    let review = ui::perform(
+        &mut f.wallet,
+        ui::Action::Review(encoded.clone(), "1".into(), "0.001".into()),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(review["to"], raw);
+    ui::perform(&mut f.wallet, ui::Action::Contact("Alice".into(), encoded)).unwrap();
+    assert_eq!(f.wallet.store.data["contacts"]["Alice"], raw);
+    assert!(
+        ui::perform(
+            &mut f.wallet,
+            ui::Action::Review("Alice".into(), "1".into(), "0.001".into())
+        )
+        .is_ok()
+    );
+    assert!(
+        f.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|c| c[0] != "prepare" && c[0] != "broadcast")
+    );
 }

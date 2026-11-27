@@ -12,10 +12,12 @@
 #include <string.h>
 #include <sys/random.h>
 
-#if CONSTELLA_NETWORK != 3 && CONSTELLA_NETWORK != 5
-#error "The first wallet release is explicitly testnet v5 only"
+#if CONSTELLA_NETWORK != 3 && CONSTELLA_NETWORK != 4 && CONSTELLA_NETWORK != 5
+#error "Select a supported v5 wallet network"
 #endif
-#if CONSTELLA_NETWORK == 5
+#if CONSTELLA_NETWORK == 4
+#define WALLET_NETWORK "mainnet-v5"
+#elif CONSTELLA_NETWORK == 5
 #define WALLET_NETWORK "testnet-recovery-1"
 #else
 #define WALLET_NETWORK "testnet-v5"

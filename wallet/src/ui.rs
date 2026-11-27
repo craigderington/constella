@@ -1,6 +1,6 @@
 use crate::{
     backend::Core,
-    model::{CHAIN, Snapshot, Wallet, coins, number, safe, text},
+    model::{CHAIN, COIN_LABEL, NETWORK, Snapshot, Wallet, coins, number, safe, text},
     store::Store,
 };
 use anyhow::Result;
@@ -104,7 +104,7 @@ impl Ui {
                     (
                         "Recipient address or contact",
                         if self.view.mining {
-                            self.view.personal_address.clone()
+                            crate::payment_address::display(&self.view.personal_address)
                         } else {
                             String::new()
                         },
@@ -198,7 +198,8 @@ impl Ui {
                 ],
             ),
             KeyCode::Char('C') if !self.view.address.is_empty() => {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&self.view.address);
+                let encoded = base64::engine::general_purpose::STANDARD
+                    .encode(crate::payment_address::display(&self.view.address));
                 print!("\x1b]52;c;{encoded}\x07");
                 std::io::stdout().flush()?;
                 self.message =
@@ -366,7 +367,7 @@ impl Ui {
                     Style::default().fg(CYAN).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("    WALLET   /   TESTNET v5{mode}"),
+                    format!("    WALLET   /   {}{mode}", NETWORK.to_uppercase()),
                     Style::default().fg(GOLD),
                 ),
             ]))
@@ -441,7 +442,7 @@ impl Ui {
                     lines.push(Line::from(if self.view.mining {
                         "T  Transfer mining rewards to a personal wallet"
                     } else {
-                        "testnet coins"
+                        COIN_LABEL
                     }));
                     lines.push(Line::from(""));
                     lines.push(Line::from(format!("Wallet   {}", self.view.address)));
@@ -483,7 +484,7 @@ impl Ui {
                             if self.view.mining {
                                 "Transfer mining rewards"
                             } else {
-                                "Send testnet coins"
+                                "Send coins"
                             },
                             Style::default().fg(CYAN),
                         ),
@@ -514,15 +515,18 @@ impl Ui {
                 }
                 2 => {
                     lines.extend([
-                        Line::styled("Receive testnet coins", Style::default().fg(CYAN)),
+                        Line::styled("Receive coins", Style::default().fg(CYAN)),
                         Line::from(""),
                         Line::from("Share this public address. Keep the key private."),
                         Line::from(""),
-                        Line::styled(self.view.address.clone(), Style::default().fg(GOLD)),
+                        Line::styled(
+                            crate::payment_address::display(&self.view.address),
+                            Style::default().fg(GOLD),
+                        ),
                         Line::from(""),
                         Line::from("C  Copy address through your terminal"),
                         Line::from(""),
-                        Line::from(format!("Network: testnet v5   Chain: {CHAIN}")),
+                        Line::from(format!("Network: {NETWORK}   Chain: {CHAIN}")),
                     ]);
                 }
                 _ => {
@@ -692,7 +696,7 @@ impl Ui {
             && let Some(r) = &self.review
         {
             lines.extend([
-                Line::from(format!("Testnet v5   Chain {CHAIN}")),
+                Line::from(format!("{NETWORK}   Chain {CHAIN}")),
                 Line::from(if self.view.mining {
                     "From mining wallet:"
                 } else {
@@ -704,7 +708,10 @@ impl Ui {
                 } else {
                     "To:"
                 }),
-                Line::styled(text(r, "to").to_owned(), Style::default().fg(GOLD)),
+                Line::styled(
+                    crate::payment_address::display(text(r, "to")),
+                    Style::default().fg(GOLD),
+                ),
                 Line::from(format!(
                     "Amount: {}",
                     coins(number(&r["amount"]).unwrap_or(0))
@@ -766,18 +773,29 @@ impl Ui {
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
     }
 }
-fn perform(wallet: &mut Wallet, action: Action) -> Result<Option<Value>> {
+pub(crate) fn perform(wallet: &mut Wallet, action: Action) -> Result<Option<Value>> {
     match action {
         Action::Refresh => wallet.refresh(),
         Action::Open(key, peer, explorer, create) => {
             wallet.open(key, peer, explorer, create)?;
             wallet.refresh();
         }
-        Action::Review(to, n, fee) => return wallet.review(&to, &n, &fee).map(Some),
+        Action::Review(to, n, fee) => {
+            let raw = match wallet.store.data["contacts"]
+                .get(&to)
+                .and_then(Value::as_str)
+            {
+                Some(raw) => raw.to_owned(),
+                None => crate::payment_address::recipient(to.trim())?,
+            };
+            return wallet.review(&raw, &n, &fee).map(Some);
+        }
         Action::Send(r) => return wallet.send(&r).map(Some),
         Action::Retry(id) => return wallet.retry(&id).map(Some),
         Action::Backup(path) => wallet.backup(&path)?,
-        Action::Contact(name, addr) => wallet.contact(&name, &addr)?,
+        Action::Contact(name, addr) => {
+            wallet.contact(&name, &crate::payment_address::recipient(addr.trim())?)?
+        }
     }
     Ok(None)
 }

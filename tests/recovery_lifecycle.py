@@ -5,6 +5,7 @@ Requires a locally built v5 Explorer. Owns only its unique container/anonymous
 volume and the caller's new evidence directory. Never uses an operator DB.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
+DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 
 
 def main():
@@ -24,6 +26,7 @@ def main():
     parser.add_argument('--explorer', type=Path, required=True)
     parser.add_argument('--fixture', type=Path, default=ROOT / 'tests/fixtures/sync-fork.testnet-v5')
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--expected-chain', default='2094b0868a27b032')
     args = parser.parse_args()
     binary = args.explorer.resolve(strict=True)
     args.out.mkdir(parents=True, exist_ok=False)
@@ -32,9 +35,11 @@ def main():
     processes, logs, created = [], [], False
     results = {'scope': '29 real public proof records; local process/database restart and backup restore; not scale/native-ARM qualification',
                'fixture': name, 'checks': []}
+    results['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    results['fixture_sha256'] = hashlib.sha256(args.fixture.read_bytes()).hexdigest()
 
     def docker(*command, **kwargs):
-        return subprocess.run(['docker', *command], check=True, capture_output=True, timeout=60, **kwargs)
+        return subprocess.run([*DOCKER, *command], check=True, capture_output=True, timeout=60, **kwargs)
 
     def sql(statement, database='recovery'):
         return docker('exec', name, 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'constella', '-d', database,
@@ -43,7 +48,7 @@ def main():
     def wait_database():
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            ready = subprocess.run(['docker', 'exec', name, 'pg_isready', '-U', 'constella', '-d', 'recovery'],
+            ready = subprocess.run([*DOCKER, 'exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'constella', '-d', 'recovery'],
                                    capture_output=True, timeout=5)
             if ready.returncode == 0:
                 return
@@ -71,6 +76,7 @@ def main():
                 with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/stats', timeout=2) as response:
                     data = json.load(response)
                 if data.get('meta', {}).get('height') == '28':
+                    assert data['meta']['chain_id'] == args.expected_chain
                     results['checks'].append({'phase': label, 'ready_seconds': round(time.monotonic() - began, 3),
                                               'tip': data['meta']['tip'], 'height': data['meta']['height']})
                     return proc, data
@@ -78,6 +84,12 @@ def main():
                 pass
             time.sleep(.05)
         raise RuntimeError(label + ' never served recovered state')
+
+    def fingerprints(database='recovery'):
+        # The fixed 29-record fixture is small; this full ordered-row aggregate
+        # is an equality test, not a streaming large-production backup recipe.
+        return {table: sql('SELECT count(*)::text || \':\' || md5(COALESCE(string_agg(row_to_json(t)::text, E\'\\n\' ORDER BY row_to_json(t)::text COLLATE "C"), \'\')) FROM "' + table + '" t', database)
+                for table in ('shares', 'txs', 'claims', 'accounts', 'payouts', 'sci_payouts')}
 
     try:
         docker('run', '-d', '--name', name, '--cpus=.5', '--memory=512m', '--memory-swap=512m', '--pids-limit=128',
@@ -96,6 +108,7 @@ def main():
         sql("CREATE FUNCTION forbid_old_proof_inserts() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'unexpected old proof replay'; END $$; "
             "CREATE TRIGGER forbid_old_proof_inserts BEFORE INSERT ON constella_verified FOR EACH ROW EXECUTE FUNCTION forbid_old_proof_inserts()")
         before = sql("SELECT json_agg(a ORDER BY addr) FROM accounts a")
+        before_tables = fingerprints()
         proc, first = start('initial')
         proc.send_signal(signal.SIGKILL)
         assert proc.wait(timeout=10) == -signal.SIGKILL
@@ -107,6 +120,7 @@ def main():
         proc, recovered = start('after-database-restart')
         assert recovered['meta']['tip'] == first['meta']['tip']
         assert sql("SELECT json_agg(a ORDER BY addr) FROM accounts a") == before
+        assert fingerprints() == before_tables
         proc.terminate()
         assert proc.wait(timeout=10) == 0
         backup = docker('exec', name, 'pg_dump', '-U', 'constella', '-d', 'recovery', '-Fc').stdout
@@ -116,6 +130,8 @@ def main():
         proc, restored = start('after-backup-restore', 'restored')
         assert restored['meta']['tip'] == first['meta']['tip']
         assert sql("SELECT json_agg(a ORDER BY addr) FROM accounts a", 'restored') == before
+        assert fingerprints('restored') == before_tables
+        results['table_fingerprints'] = before_tables
         proc.terminate()
         assert proc.wait(timeout=10) == 0
         for label in ('initial', 'after-process-loss', 'after-database-restart', 'after-backup-restore'):

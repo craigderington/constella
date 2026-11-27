@@ -56,12 +56,18 @@ jobs:
         run: make release-check
       - name: C, v5 Go, SQL, checkpoint and release safety tests
         run: make release-test
-      - name: Five-profile protocol and crypto interoperability
+      - name: Six-profile protocol and crypto interoperability
         run: make protocol-test
       - name: Wallet and authenticated recovery tests
         run: make wallet-test WALLET_TARGET="$WALLET_TARGET" WALLET_LINKER=musl-gcc
       - name: Disposable Docker mining helper
         run: make wallet-mining-test WALLET_TARGET="$WALLET_TARGET" WALLET_LINKER=musl-gcc
+      - name: Mainnet candidate wallet and operator guards
+        run: |
+          python3 -B tools/qualify-mainnet-wallet.py \
+            --rustc "$(rustup which rustc)" --out release/local/mainnet-wallet
+          python3 -B -m unittest discover -s tests -p test_node_kit.py -v
+          python3 -B -m unittest discover -s tests -p test_mainnet_miner.py -v
       - name: Build public node, Explorer and real-temperature helper
         run: |
           export VCS_REF=$(git rev-parse HEAD)

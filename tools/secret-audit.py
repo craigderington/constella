@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--source-dir',type=Path,help='scan an extracted public source snapshot instead of Git history')
     args=parser.parse_args()
     if platform.system()!='Linux' or platform.machine()!='x86_64':
         raise SystemExit('This pinned scanner archive is Linux AMD64; use an isolated matching runner')
@@ -30,7 +31,10 @@ def main():
             if not member.isfile() or member.size>128*1024*1024:raise ValueError('Unexpected scanner archive')
             binary.write_bytes(archive.extractfile(member).read())
         binary.chmod(0o700)
-        result=subprocess.run([str(binary),'git','--redact','--no-banner','--log-opts=--all --full-history',
-                               '--report-format','json','--report-path',str(args.out.resolve()),str(ROOT)],check=False)
+        mode = ['dir'] if args.source_dir else ['git', '--log-opts=--all --full-history']
+        result=subprocess.run([str(binary),*mode,'--redact','--no-banner',
+                               '--config',str(ROOT/'.gitleaks.toml'),
+                               '--report-format','json','--report-path',str(args.out.resolve()),
+                               str(args.source_dir.resolve() if args.source_dir else ROOT)],check=False)
         raise SystemExit(result.returncode)
 if __name__=='__main__':main()

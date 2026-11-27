@@ -70,3 +70,13 @@ evidence-*.json
 /wallet/target-recovery-1/
 
 /checkpoint-client-recovery-1
+/wallet/target-mainnet/
+/constella-recovery-mainnet-v5
+/checkpoint-client-mainnet-v5
+!/deploy/mainnet/
+
+# Local rendered documents and visual QA; source stays in docs/.
+/output/
+/tmp/
+# Homelab-specific native QA transport; reports and runner stay local.
+/tools/qualify-mainnet-arm64.py

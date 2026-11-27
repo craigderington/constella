@@ -1,3 +1,12 @@
+> November 20 prelaunch update: mainnet builds use the explicit `mainnet` Cargo
+> feature, separate `.constella-mainnet-v5` keys and mainnet receipt stores, cst
+> Bech32m payment addresses in the TUI, and no default peer/Explorer. Print
+> `--profile` before any use; supply `--node` explicitly. These are unaudited
+> local candidates, not approved public mainnet software. Recovery testnet uses
+> `recovery-testnet`; selecting both features is a build error. The historical
+> defaults and instructions below retain their original network. See
+> [launch status](../docs/pre-mainnet-status.md).
+
 # Constella Wallet
 
 Component v0.3.1 is part of the project v0.1 testnet release candidate. It updates

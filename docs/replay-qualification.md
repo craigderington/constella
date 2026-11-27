@@ -1,5 +1,10 @@
 # Real-history replay qualification
 
+November 1/2 update: the durable recovery candidate has also passed native ARM
+and full captured-history restart/restore capacity checks against a fresh
+independent reference. See [current recovery qualification](recovery-qualification.md).
+The October results below describe the earlier replay implementation.
+
 Status recorded October 30, 2026: **the separate-process full audit passed all
 523,543 records, complete C/Go state and all six SQL fingerprints**. The first
 combined attempt failed its Go memory limit before cold disk replay; that

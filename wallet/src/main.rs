@@ -1,6 +1,7 @@
 mod backend;
 mod mining;
 mod model;
+mod payment_address;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -17,9 +18,12 @@ use store::Store;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Constella testnet wallet — no Docker or local miner required"
+    about = model::DESCRIPTION
 )]
 struct Args {
+    /// Print public build/network metadata without reading keys or contacting peers
+    #[arg(long)]
+    profile: bool,
     #[arg(long)]
     wallet: Option<PathBuf>,
     /// Authenticated P2P host:port
@@ -64,6 +68,20 @@ pub fn expand(path: PathBuf) -> Result<PathBuf> {
 }
 fn run() -> Result<()> {
     let args = Args::parse();
+    if args.profile {
+        println!(
+            "{}",
+            serde_json::json!({
+                "component": "constella-wallet", "version": env!("CARGO_PKG_VERSION"),
+                "network": model::NETWORK, "chain_id": model::CHAIN,
+                "key_path": KEY_PATH, "state_path": STATE_PATH,
+                "mining_state_path": MINING_STATE_PATH, "default_peer": DEFAULT_PEER,
+                "default_explorer": DEFAULT_EXPLORER, "mainnet_approved": false,
+                "independently_audited": false
+            })
+        );
+        return Ok(());
+    }
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         "Open the wallet in an interactive terminal"

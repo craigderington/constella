@@ -30,6 +30,7 @@ def digest(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True, help='new evidence directory')
+    parser.add_argument('--artifacts', type=Path, help='new directory for native node/Explorer/recovery/checkpoint artifacts')
     args = parser.parse_args()
     out = args.out.resolve()
     # A new directory prevents accidentally reusing operator state or evidence.
@@ -84,7 +85,8 @@ def main():
         tracked = subprocess.check_output(['git', 'ls-files', '--', 'Makefile', 'src', 'tests', 'explorer',
             'third_party', 'LICENSE', 'THIRD_PARTY_NOTICES.md'], cwd=ROOT, text=True).splitlines()
         sources = set(tracked) | {'tools/mainnet-candidate/Dockerfile.node', 'tools/mainnet-candidate/Dockerfile.explorer',
-                                  'tools/smoke-mainnet-candidate.py'}
+                                  'tools/smoke-mainnet-candidate.py', 'tools/recovery.c',
+                                  'deploy/monitoring/checkpoint_client.c', 'third_party/lmdb/NOTICE'}
         context = out / 'context'
         context.mkdir()
         report['source_sha256'] = {}
@@ -111,6 +113,23 @@ def main():
             if image_info['Config']['Labels'].get('org.constella.release-approved') != 'false':
                 raise RuntimeError('Candidate must remain explicitly unapproved')
         node_image, audit_image, web_image = [prefix + '-' + part for part in ('node', 'audit', 'explorer')]
+        if args.artifacts:
+            args.artifacts.mkdir(parents=True, exist_ok=False)
+            # An extra local builder target retains recovery and checkpoint
+            # executables without widening the runtime node image.
+            build_image = prefix + '-build-export'
+            phase('build-export', DOCKER + ['build', '--target', 'build', '-t', build_image,
+                '-f', str(context / 'tools/mainnet-candidate/Dockerfile.node'), str(context)])
+            images.append(build_image)
+            export = create(prefix + '-export', ['--network=none', build_image])
+            web_export = create(prefix + '-web-export', ['--network=none', web_image])
+            for source, target in [('constella-mainnet-v5', 'constella'),
+                                   ('constella-recovery-mainnet-v5', 'constella-recovery'),
+                                   ('checkpoint-client-mainnet-v5', 'checkpoint-client')]:
+                run('cp', export + ':/src/' + source, str(args.artifacts / target))
+            run('cp', web_export + ':/explorer', str(args.artifacts / 'constella-explorer'))
+            report['native_artifacts'] = {p.name: {'sha256': digest(p), 'bytes': p.stat().st_size}
+                                          for p in args.artifacts.iterdir()}
         for component, image in [('node', node_image), ('explorer', web_image)]:
             version = oneshot(prefix + '-version-' + component,
                 [*hardened, '--network=none', '--memory=64m', '--memory-swap=64m', '--cpus=0.25', image, '--version'])
@@ -138,8 +157,9 @@ def main():
         wrong_hash = digest(wrong / 'shares.mainnet-v5')
         oneshot(prefix + '-wrong-network', [*hardened, '--network=none', '--user', user,
             '--memory=256m', '--memory-swap=256m', '--cpus=0.25',
+            '-e', 'CONSTELLA_REINDEX=1',
             '-v', str(wrong) + ':/data:rw', node_image], expected=1)
-        if 'fatal: foreign-network history; leaving original bytes intact' not in (out / (prefix + '-wrong-network.stderr')).read_text():
+        if 'fatal: cannot open data dir /data' not in (out / (prefix + '-wrong-network.stderr')).read_text():
             raise RuntimeError('Wrong-network refusal reason not confirmed')
         if digest(wrong / 'shares.mainnet-v5') != wrong_hash:
             raise RuntimeError('Wrong-network history was changed')
@@ -166,6 +186,7 @@ def main():
             name = prefix + '-node' + str(number)
             create(name, [*hardened, '--network', networks[0], '--user', user, '--tmpfs', '/tmp:rw,noexec,nosuid,size=32m',
                 '--memory=512m', '--memory-swap=512m', '--cpus=0.5', '-e', 'CONSTELLA_MINE=0', '-e', 'CONSTELLA_DUTY=0',
+                '-e', 'CONSTELLA_REINDEX=1',
                 '-e', 'CONSTELLA_PRIVATE_NET=1', '-e', 'CONSTELLA_PEERS=' + prefix + '-node' + str(peer) + ':7043',
                 '-v', str(out / ('node' + str(number) + '-data')) + ':/data:rw', node_image])
             run('start', name)

@@ -240,3 +240,17 @@ recovery-testnet-wallet:
 
 checkpoint-client-recovery-1: $(CORE) deploy/monitoring/checkpoint_client.c src/*.h
 	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=5 -Isrc -o $@ $(CORE) deploy/monitoring/checkpoint_client.c $(LDFLAGS)
+
+# Mainnet prelaunch tools never overwrite testnet binaries or wallet build output.
+constella-recovery-mainnet-v5: $(CORE) $(RECOVERY_CORE) tools/recovery.c src/*.h src/*.inc
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=4 -DCONSTELLA_RECOVERY=1 -Isrc -o $@ $(CORE) $(RECOVERY_CORE) tools/recovery.c $(LDFLAGS)
+
+checkpoint-client-mainnet-v5: $(CORE) deploy/monitoring/checkpoint_client.c src/*.h
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=4 -Isrc -o $@ $(CORE) deploy/monitoring/checkpoint_client.c $(LDFLAGS)
+
+mainnet-wallet:
+	RUSTC="$(WALLET_RUSTC)" $(WALLET_BUILD_ENV) CARGO_TARGET_DIR="$(CURDIR)/wallet/target-mainnet" cargo build --manifest-path wallet/Cargo.toml --locked --release --features mainnet --target $(WALLET_TARGET)
+	sh wallet/check-static.sh "wallet/target-mainnet/$(WALLET_TARGET)/release/constella-wallet"
+	"wallet/target-mainnet/$(WALLET_TARGET)/release/constella-wallet" --profile
+
+.PHONY: mainnet-wallet
