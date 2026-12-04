@@ -195,9 +195,7 @@ func applyDelta(ctx context.Context, tx *sql.Tx, old *stateCache, path []*consen
 				continue
 			}
 			// Table names are fixed literals above, never external input.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO `+group.table+` (block_id,addr,amount)
-				VALUES ($1,$2,$3) ON CONFLICT (block_id,addr) DO UPDATE SET amount=EXCLUDED.amount`,
-				p.Block[:], p.Addr[:], u64(p.Amount)); err != nil {
+			if err := insertPayout(ctx, tx, group.table, p); err != nil {
 				return err
 			}
 		}

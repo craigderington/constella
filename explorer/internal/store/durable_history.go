@@ -26,6 +26,9 @@ const recoveryValidationVersion = 1
 // publishing conflicting checkpoints. Raw rows and proof acceptance commit in
 // the same transaction; the independently committed ledger may lag that tip.
 func (s *Store) NewDurableHistory(ctx context.Context) (consensus.History, error) {
+	if err := requireVerified(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	base, err := s.NewHistory(ctx)
 	if err != nil {
 		return nil, err
@@ -48,6 +51,11 @@ func (s *Store) NewDurableHistory(ctx context.Context) (consensus.History, error
 	}
 	h.durable = true
 	h.prefix = pq.QuoteIdentifier(schema) + "."
+	h.partitioned, err = partitioned(ctx, h.conn)
+	if err != nil {
+		h.Close()
+		return nil, err
+	}
 	_, err = h.conn.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS `+h.prefix+`constella_verified (LIKE pg_temp.constella_verified INCLUDING ALL);
 		CREATE TABLE IF NOT EXISTS `+h.prefix+`constella_canonical (LIKE pg_temp.constella_canonical INCLUDING ALL);`+h.query(`

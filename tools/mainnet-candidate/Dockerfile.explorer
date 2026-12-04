@@ -13,7 +13,7 @@ ENV CONSTELLA_CI=1 GOMAXPROCS=2
 RUN --network=none CGO_ENABLED=0 go test -count=1 -mod=vendor -tags protocolv5,mainnet ./... && \
     CGO_ENABLED=0 go build -mod=vendor -tags protocolv5,mainnet -trimpath \
       -ldflags="-s -w -X main.revision=$VCS_REF" -o /explorer ./cmd/explorer && \
-    /explorer --version | grep 'protocol=5 network=mainnet chain=e46fea4617869975'
+    /explorer --version | grep 'protocol=5 network=mainnet chain=c3a06d881699acdf'
 
 FROM scratch
 ARG VCS_REF=unknown

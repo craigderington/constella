@@ -312,7 +312,7 @@ static int rebuild_state(void) {
     uint32_t blocks = L.blocks;
     uint64_t txs = L.txs;
     if (ledger_sync(&L)) return -1;
-    mempool_revalidate(&L);
+    if (mempool_revalidate(&L)) return -1;
     int result = recover_changes(old);
     if (blocks != L.blocks || txs != L.txs) tx_remaining = ntx_retry;
     return result;
@@ -357,7 +357,10 @@ static void update_job(void) {
 }
 
 static void report_balance(void) {
-    const acct_t *a = ledger_acct(&L, payout, 0);
+    acct_t account;
+    int present = ledger_read_account(&L, payout, &account);
+    if (present < 0) { log_msg("fatal: cannot read local account state"); failed = 1; running = 0; return; }
+    const acct_t *a = present ? &account : NULL;
     char m[32], e[32], sp[32];
     fmt_amount(m, a ? a->amt : 0);
     fmt_amount(e, L.escrow);
@@ -540,6 +543,9 @@ static int submit_share(const uint8_t *p, size_t len, uint8_t miss[32]) {
 
 static void on_msg(int peer, uint8_t type, const uint8_t *p, uint16_t len) {
     uint8_t miss[32];
+    /* A complete older ledger prefix remains useful for recovery, but cannot
+     * answer a current-tip balance/nonce request, including same-height forks. */
+    if ((type == MSG_TX || type == MSG_GETACCT) && ledger_tip(&L) != chain_tip()) return;
     if (type == MSG_HELLO && len == 32) {
         if (chain_find(p) < 0) request_chain(peer, p);
     } else if (type == MSG_SHARE) {
@@ -565,7 +571,9 @@ static void on_msg(int peer, uint8_t type, const uint8_t *p, uint16_t len) {
     } else if (type == MSG_TX && len == TX_SIZE) {
         tx_t t;
         tx_deser(&t, p);
-        uint8_t r = (uint8_t)mempool_add(&t, &L);
+        int result = mempool_add(&t, &L);
+        if (result == MP_ERROR) { log_msg("fatal: cannot read local account state"); failed = 1; running = 0; return; }
+        uint8_t r = (uint8_t)result;
         net_send(peer, MSG_TXRES, &r, 1);
         if (r == MP_ADDED) {
             char f[9], a[32];
@@ -578,14 +586,17 @@ static void on_msg(int peer, uint8_t type, const uint8_t *p, uint16_t len) {
         }
     } else if (type == MSG_GETACCT && len == 32) {
         uint8_t out[28];
-        const acct_t *a = ledger_acct(&L, p, 0);
+        acct_t account;
+        int present = ledger_read_account(&L, p, &account);
+        if (present < 0) { log_msg("fatal: cannot read local account state"); failed = 1; running = 0; return; }
+        const acct_t *a = present ? &account : NULL;
         int state_tip = ledger_tip(&L);
         entry_t header;
         if (state_tip >= 0 && read_header(state_tip, &header)) return;
         uint32_t h = state_tip >= 0 ? header.height : 0;
         put64(out, a ? a->amt : 0);
         put64(out + 8, a ? a->nonce : 0);
-        put64(out + 16, mempool_next_nonce(&L, p));
+        put64(out + 16, mempool_pending_nonce(p, a ? a->nonce : 0));
         for (int i = 0; i < 4; i++) out[24 + i] = (uint8_t)(h >> 8 * i);
         net_send(peer, MSG_ACCT, out, sizeof out);
     }

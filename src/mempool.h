@@ -5,11 +5,12 @@
 #include "ledger.h"
 #include "tx.h"
 
-enum { MP_ADDED, MP_DUP, MP_BADSIG, MP_BADSTATE, MP_FULL };
+enum { MP_ERROR = -1, MP_ADDED, MP_DUP, MP_BADSIG, MP_BADSTATE, MP_FULL };
 
 int      mempool_add(const tx_t *t, ledger_t *state);
-void     mempool_revalidate(ledger_t *state);
+int      mempool_revalidate(ledger_t *state);
 int      mempool_select(tx_t *out, int max);
 uint64_t mempool_next_nonce(ledger_t *state, const uint8_t addr[32]);
+uint64_t mempool_pending_nonce(const uint8_t addr[32], uint64_t confirmed_nonce);
 int      mempool_count(void);
 #endif

@@ -50,7 +50,7 @@ def main():
     parser.add_argument('--receipt', type=Path)
     args = parser.parse_args()
     network = json.loads(args.manifest.read_text())
-    require(network['network'] == 'mainnet-v5' and network['chain_id'] == 'e46fea4617869975', 'wrong profile; requalify after any identity change')
+    require(network['network'] == 'mainnet-v5' and network['chain_id'] == 'c3a06d881699acdf', 'wrong profile; requalify after any identity change')
     require(re.fullmatch(r'sha256:[a-f0-9]{64}', args.expected_image), 'pin the full qualified image ID')
     if args.action == 'release':
         require(network['mainnet_approved'] and network['network_frozen'], 'mainnet is not approved/frozen; mining stays held')

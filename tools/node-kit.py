@@ -32,7 +32,7 @@ def verify(root=HERE):
     root = root.resolve()
     manifest = json.loads((root / 'manifest.json').read_text())
     require(manifest['format'] == 1, 'unsupported kit format')
-    require(manifest['network']['chain_id'] in ('743c9132822e62ea', 'e46fea4617869975'), 'unknown kit network')
+    require(manifest['network']['chain_id'] in ('743c9132822e62ea', 'c3a06d881699acdf'), 'unknown kit network')
     for name, expected in manifest['files'].items():
         path = root / name
         require(not Path(name).is_absolute() and '..' not in Path(name).parts, 'unsafe manifest path')

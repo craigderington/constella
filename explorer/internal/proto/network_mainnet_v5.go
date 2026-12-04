@@ -2,9 +2,9 @@
 
 package proto
 
-// Isolated strict-signature candidate; requires its own database and node data.
+// November 30 mainnet genesis; requires fresh network-specific storage.
 const (
-	GenesisTime   = 1790121600
+	GenesisTime   = 1795996800
 	ShareVersion  = 5
 	BlockK        = 6
 	Magic         = 0x4d355443

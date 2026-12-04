@@ -19,7 +19,7 @@ pub const CHAIN: &str = "2094b0868a27b032";
 #[cfg(all(feature = "recovery-testnet", not(feature = "mainnet")))]
 pub const CHAIN: &str = "743c9132822e62ea";
 #[cfg(feature = "mainnet")]
-pub const CHAIN: &str = "e46fea4617869975";
+pub const CHAIN: &str = "c3a06d881699acdf";
 pub const NETWORK: &str = if cfg!(feature = "mainnet") {
     "mainnet-v5"
 } else if cfg!(feature = "recovery-testnet") {

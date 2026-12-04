@@ -68,7 +68,7 @@ def main():
               {'CONSTELLA_WALLET_TEST_BINARY': str(binary), 'CONSTELLA_WALLET_TEST_CORE': str(ROOT / 'wallet/tests/embedded-core'), 'CONSTELLA_WALLET_TEST_PEER': str(peer)})
         profile = json.loads(subprocess.check_output([binary, '--profile'], text=True))
         embedded = json.loads(subprocess.check_output([binary, '--wallet-core', 'profile'], text=True))
-        if profile['chain_id'] != embedded['chain_id'] or profile['chain_id'] != 'e46fea4617869975' or embedded['network'] != 'mainnet-v5':
+        if profile['chain_id'] != embedded['chain_id'] or profile['chain_id'] != 'c3a06d881699acdf' or embedded['network'] != 'mainnet-v5':
             raise RuntimeError('Rust/C mainnet identity differs')
         if profile['default_peer'] or profile['default_explorer']:
             raise RuntimeError('mainnet must not fall back to testnet endpoints')

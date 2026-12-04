@@ -1,6 +1,7 @@
 package consensus
 
 import (
+	"fmt"
 	"math/bits"
 
 	"github.com/craigderington/constella/explorer/internal/proto"
@@ -24,6 +25,12 @@ type TxKey struct {
 	Idx   int
 }
 
+// AccountReader returns an owned value from the transaction that will persist
+// the prepared update. Absence and a local read failure are distinct results.
+type AccountReader func(proto.Hash) (Account, bool, error)
+
+type accountReadFailure struct{ cause error }
+
 // Ledger is state derived by replaying the best chain (ledger.c, independently).
 type Ledger struct {
 	Accounts   map[proto.Hash]*Account
@@ -39,6 +46,7 @@ type Ledger struct {
 	// A prepared incremental update owns only changed accounts. Reads fall
 	// through to the committed ledger; acct copies before any mutation.
 	base *Ledger
+	read AccountReader
 }
 
 func addBalance(a *Account, v uint64) {
@@ -58,8 +66,8 @@ func addEarned(a *Account, v uint64) {
 func (l *Ledger) acct(a proto.Hash) *Account {
 	x := l.Accounts[a]
 	if x == nil {
-		if l.base != nil && l.base.Accounts[a] != nil {
-			x = new(*l.base.Accounts[a])
+		if before := l.lookup(a); before != nil {
+			x = new(*before)
 		} else {
 			x = &Account{Addr: a}
 		}
@@ -68,11 +76,33 @@ func (l *Ledger) acct(a proto.Hash) *Account {
 	return x
 }
 
-func (l *Ledger) applyTx(t *proto.Tx, miner proto.Hash) bool {
-	f := l.Accounts[t.From]
-	if f == nil && l.base != nil {
-		f = l.base.Accounts[t.From]
+// lookup does not create an absent sender or retain an all-account cache.
+// PrepareOwned converts only the private read-failure panic into an error.
+func (l *Ledger) lookup(addr proto.Hash) *Account {
+	if account := l.Accounts[addr]; account != nil {
+		return account
 	}
+	if l.base != nil {
+		return l.base.lookup(addr)
+	}
+	if l.read == nil {
+		return nil
+	}
+	account, found, err := l.read(addr)
+	if err != nil {
+		panic(accountReadFailure{err})
+	}
+	if !found {
+		return nil
+	}
+	if account.Addr != addr {
+		panic(accountReadFailure{fmt.Errorf("account reader returned a different address")})
+	}
+	return new(account)
+}
+
+func (l *Ledger) applyTx(t *proto.Tx, miner proto.Hash) bool {
+	f := l.lookup(t.From)
 	if f == nil || t.Amount == 0 || t.Nonce != f.Nonce || f.Nonce == ^uint64(0) {
 		return false
 	}

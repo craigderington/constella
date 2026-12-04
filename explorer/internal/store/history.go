@@ -20,18 +20,19 @@ import (
 // indexes for the full-replay reference; NewDurableHistory retains verified
 // indexes and progress across restarts. Callers serialize access.
 type verifiedHistory struct {
-	ctx     context.Context
-	conn    *sql.Conn
-	tx      *sql.Tx
-	genesis proto.Hash
-	tip     proto.Hash
-	height  uint32
-	bad     error
-	durable bool
-	prefix  string
-	known   int
-	cursor  int64
-	lockKey int64
+	ctx         context.Context
+	conn        *sql.Conn
+	tx          *sql.Tx
+	genesis     proto.Hash
+	tip         proto.Hash
+	height      uint32
+	bad         error
+	durable     bool
+	prefix      string
+	known       int
+	cursor      int64
+	lockKey     int64
+	partitioned bool
 }
 
 func (h *verifiedHistory) Err() error {
@@ -154,6 +155,13 @@ func (h *verifiedHistory) Lookup(id proto.Hash) (*consensus.Node, error) {
 	if err := h.Err(); err != nil {
 		return nil, err
 	}
+	if h.partitioned {
+		n, err := h.lookupPartitioned(id)
+		if err != nil && !isArchiveUnavailable(err) {
+			h.bad = err
+		}
+		return n, err
+	}
 	query := h.query(`SELECT id,raw,height,work,tlen,p,base,checksum FROM pg_temp.constella_verified WHERE id=$1`)
 	var n *consensus.Node
 	var err error
@@ -174,6 +182,9 @@ func (h *verifiedHistory) Insert(n *consensus.Node, canonical bool) (result erro
 	}
 	defer func() {
 		if result != nil {
+			if isArchiveUnavailable(result) {
+				return
+			}
 			h.bad = result
 		}
 	}()
@@ -260,6 +271,13 @@ func (h *verifiedHistory) Insert(n *consensus.Node, canonical bool) (result erro
 func (h *verifiedHistory) Canonical(start uint32, limit int) ([]*consensus.Node, error) {
 	if err := h.Err(); err != nil {
 		return nil, err
+	}
+	if h.partitioned {
+		nodes, err := h.canonicalPartitioned(start, limit)
+		if err != nil && !isArchiveUnavailable(err) {
+			h.bad = err
+		}
+		return nodes, err
 	}
 	rows, err := h.conn.QueryContext(h.ctx, h.query(`SELECT v.id,v.raw,v.height, v.work,v.tlen,v.p,v.base,v.checksum
 		FROM pg_temp.constella_canonical c JOIN pg_temp.constella_verified v ON v.id=c.id

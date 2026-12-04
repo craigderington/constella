@@ -12,6 +12,13 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if CONSTELLA_STATE_LEDGER
+#include "cold_store.h"
+#include "share.h"
+static int archive_unavailable;
+int recovery_archive_unavailable(void){return archive_unavailable;}
+void recovery_archive_retry(void){archive_unavailable=0;}
+#endif
 
 static MDB_env *environment;
 static MDB_txn *writing;
@@ -57,6 +64,7 @@ void recovery_close(void) {
 int recovery_open(const char *directory) {
     if (environment) return -1;
     bad = 0;
+    recovery_archive_retry();
     int parent = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (parent < 0) return -1;
     if (mkdirat(parent, "state.lmdb", 0700) && errno != EEXIST) { close(parent); return -1; }
@@ -137,6 +145,15 @@ int recovery_get(int database, const void *key, size_t keylen, void *out, size_t
     if (code == MDB_NOTFOUND) result = 0;
     else if (code) result = failure("read", code);
     else {
+#if CONSTELLA_STATE_LEDGER
+        if(database==REC_ENTRIES && cold_reference(value.mv_data,value.mv_size)){
+            MDB_val rk={10,"cold_roots"},roots;uint8_t identity[40];cold_identity(identity);
+            result=mdb_get(tx,databases[REC_META],&rk,&roots)?-3:cold_read(roots.mv_data,roots.mv_size,identity,1,key,keylen,value.mv_data,out,length);
+            if(result==-3)archive_unavailable=1;else if(result==1)archive_unavailable=0;
+            if(!writing)mdb_txn_abort(tx);
+            return result;
+        }
+#endif
         size_t capacity = *length;
         *length = value.mv_size;
         if (value.mv_size > capacity || (value.mv_size && !out)) result = -2;
@@ -191,4 +208,69 @@ int recovery_count(int database, size_t *count) {
     *count = stat.ms_entries;
     return 0;
 }
+#if CONSTELLA_STATE_LEDGER
+static int archive_replace(void *ignored, unsigned space, const void *key, size_t keylen,
+                           const uint8_t ref[COLD_REF_BYTES]) {
+    (void)ignored;
+    if (space != 1 || keylen != 4)
+        return -1;
+    return recovery_put(REC_ENTRIES, key, keylen, ref, COLD_REF_BYTES, 0);
+}
+int recovery_archive_before(uint32_t before, const char *a, const char *b, int qa, uint64_t budget) {
+    uint8_t identity[40], configuration[COLD_ROOT_BYTES];
+    size_t configlen;
+    cold_identity(identity);
+    if (!before || cold_roots(configuration, a, b, identity, &configlen) || recovery_begin())
+        return -1;
+    MDB_val ck = {10, "cold_roots"}, old;
+    int code = mdb_get(writing, databases[REC_META], &ck, &old);
+    if ((code && code != MDB_NOTFOUND) ||
+        (!code && (old.mv_size != configlen || memcmp(old.mv_data, configuration, configlen))))
+        goto fail;
+    cold_writer *writer = cold_begin(a, b, identity, qa, budget);
+    if (!writer)
+        goto fail;
+    MDB_cursor *cursor;
+    if (mdb_cursor_open(writing, databases[REC_ENTRIES], &cursor)) {
+        cold_close(writer);
+        goto fail;
+    }
+    MDB_val key, value;
+    int result = 0;
+    for (code = mdb_cursor_get(cursor, &key, &value, MDB_FIRST); !code;
+         code = mdb_cursor_get(cursor, &key, &value, MDB_NEXT)) {
+        if (cold_reference(value.mv_data, value.mv_size))
+            continue;
+        const uint8_t *p = value.mv_data;
+        uint8_t sum[32];
+        if (key.mv_size != 4 || value.mv_size < 23 + SHARE_SIZE + 4 + 32 || memcmp(p, "ENT1", 4)) {
+            result = -1;
+            break;
+        }
+        recovery_checksum(sum, p, value.mv_size - 32);
+        if (memcmp(sum, p + value.mv_size - 32, 32)) {
+            result = -1;
+            break;
+        }
+        uint32_t height =
+            (uint32_t)p[27] | (uint32_t)p[28] << 8 | (uint32_t)p[29] << 16 | (uint32_t)p[30] << 24;
+        if (height && height < before && cold_append(writer, 1, key.mv_data, key.mv_size, p, value.mv_size)) {
+            result = -1;
+            break;
+        }
+    }
+    if (code != MDB_NOTFOUND && code)
+        result = -1;
+    mdb_cursor_close(cursor);
+    if (!result)
+        result = cold_publish(writer, archive_replace, NULL);
+    cold_close(writer);
+    if (result || recovery_put(REC_META, "cold_roots", 10, configuration, configlen, 0) || recovery_commit())
+        goto fail;
+    return 0;
+fail:
+    recovery_abort();
+    return -1;
+}
+#endif
 #endif

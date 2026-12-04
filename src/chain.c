@@ -349,6 +349,9 @@ static void clear_orphans(void) {
 #endif
 
 int chain_submit(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t now) {
+#if CONSTELLA_RECOVERY
+    recovery_archive_retry();
+#endif
     uint8_t id[32];
     int r = submit_one(msg, len, missing, now, id);
     if ((r == CH_TIP || r == CH_ACCEPT) && resolve_orphans(id, now)) return CH_ERROR;

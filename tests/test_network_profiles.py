@@ -45,7 +45,8 @@ def verify_info(info, profile):
     _, _, version, block, magic, marker, filename = profile
     assert (info["version"], info["block_k"], info["magic"], info["marker"], info["file"]) == (
         version, block, magic, marker, filename)
-    genesis_time = 1793577600 if filename == "shares.testnet-recovery-1" else 1790121600
+    genesis_time = {"shares.testnet-recovery-1": 1793577600,
+                    "shares.mainnet-v5": 1795996800}.get(filename, 1790121600)
     genesis = struct.pack("<II32sQ32sHH32sQ", version, 0, bytes(32), genesis_time,
                           bytes(32), 384, marker, bytes(32), 0)
     cid = hashlib.blake2b(struct.pack("<IIIQ", version, block, 384, genesis_time), digest_size=32).digest()[:8]

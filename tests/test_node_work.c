@@ -9,6 +9,8 @@
 static entry_t *synthetic;
 static int synthetic_tip, synthetic_count, sync_test, full_path_calls, sync_sent;
 static int expected_sync_height;
+static int account_test, account_replies;
+static uint8_t account_reply[28];
 static uint8_t synthetic_anchor[32];
 static uint64_t entry_reads, read_limit = UINT64_MAX;
 static const entry_t *measured_entry(int i) {
@@ -51,6 +53,13 @@ static size_t measured_msg(int idx, uint8_t *out, size_t cap) {
 static int measured_ready(int peer) { return sync_test ? 1 : net_send_ready(peer); }
 static uint64_t measured_session(int peer) { return sync_test ? 77 : net_peer_session(peer); }
 static void measured_send(int peer, uint8_t type, const void *msg, uint16_t len) {
+    if (account_test) {
+        if (type == MSG_ACCT || type == MSG_TXRES) {
+            account_replies++;
+            if (type == MSG_ACCT) { assert(len == sizeof account_reply); memcpy(account_reply, msg, len); }
+        }
+        return;
+    }
     if (!sync_test) { net_send(peer, type, msg, len); return; }
     if (type == MSG_SHARE) {
         share_t share; share_deser(&share, msg);
@@ -415,6 +424,41 @@ static void worker_initialization(void) {
     puts("workers: bitmap allocation fails startup; stale reservation cannot consume new region; final legal span searched");
 }
 
+static int account_read_error(void *context, const uint8_t address[32], acct_t *out) {
+    (void)context; (void)address; (void)out; return -1;
+}
+static void account_publication(void) {
+    ledger_free(&L); assert(!ledger_sync(&L));
+    int at = ledger_tip(&L); entry_t current; assert(!chain_header(at, &current));
+    uint8_t address[32]; memset(address, 0xff, sizeof address);
+    account_test = 1; account_replies = 0;
+    on_msg(0, MSG_GETACCT, address, sizeof address);
+    assert(account_replies == 1);
+    for (unsigned i = 0; i < 24; i++) assert(account_reply[i] == 0);
+    uint32_t height = (uint32_t)account_reply[24] | (uint32_t)account_reply[25] << 8 |
+        (uint32_t)account_reply[26] << 16 | (uint32_t)account_reply[27] << 24;
+    assert(height == current.height);
+    /* Different entry at the SAME height: an older fork cannot answer a
+     * current-tip balance or transaction-admission request. */
+    synthetic_count = at + 2; synthetic = calloc((size_t)synthetic_count, sizeof *synthetic); assert(synthetic);
+    synthetic_tip = at + 1; synthetic[at].height = synthetic[synthetic_tip].height = current.height;
+    on_msg(0, MSG_GETACCT, address, sizeof address);
+    uint8_t raw[TX_SIZE] = {0}; on_msg(0, MSG_TX, raw, sizeof raw);
+    assert(account_replies == 1);
+    free(synthetic); synthetic = NULL;
+    ledger_account_io io = {NULL, account_read_error, NULL}; L.accounts = &io;
+    int old_failed = failed, old_running = running;
+    failed = 0; running = 1;
+    on_msg(0, MSG_GETACCT, address, sizeof address);
+    assert(account_replies == 1 && failed && !running);
+    tx_t tx = {.amount = 1}; memcpy(tx.from, address, 32); tx_ser(raw, &tx);
+    failed = 0; running = 1;
+    on_msg(0, MSG_TX, raw, sizeof raw);
+    assert(account_replies == 1 && failed && !running);
+    L.accounts = NULL; ledger_free(&L); failed = old_failed; running = old_running; account_test = 0;
+    puts("account replies: owned absence, same-height fork hold and local IO failure without false balances/rejections passed");
+}
+
 static void replay(const char *source) {
     char dir[] = "/tmp/constella-work-replay-XXXXXX", path[128];
     assert(mkdtemp(dir));
@@ -448,6 +492,6 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--replay")) { replay(argv[2]); return 0; }
     alarm(30);
     if (argc == 2 && !strcmp(argv[1], "--recovery")) recovery();
-    else { worker_queue(); payload_concurrency(); recovery(); detached_recovery(); new_recovery_and_sync(); worker_initialization(); }
+    else { worker_queue(); payload_concurrency(); recovery(); detached_recovery(); new_recovery_and_sync(); worker_initialization(); account_publication(); }
     return 0;
 }

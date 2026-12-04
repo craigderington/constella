@@ -92,6 +92,7 @@ static int regrow(ledger_t *L) {
 }
 
 acct_t *ledger_acct(ledger_t *L, const uint8_t addr[32], int create) {
+    if (L->accounts) return NULL; /* borrowed pointers cannot represent disk IO */
     /* Payout windows repeatedly visit the same miners. Avoid rehashing a
      * cached exact address, never just a matching prefix. Adversarial cache
      * misses fall back to the keyed index and cannot create long chains. */
@@ -125,40 +126,67 @@ acct_t *ledger_acct(ledger_t *L, const uint8_t addr[32], int create) {
     return a;
 }
 
-int ledger_credit(ledger_t *L, const uint8_t addr[32], uint64_t amt) {
-    acct_t *a = ledger_acct(L, addr, 1);
-    if (!a || a->amt > UINT64_MAX - amt) return LEDGER_NOMEM;
-    a->amt += amt;
+int ledger_read_account(ledger_t *L, const uint8_t addr[32], acct_t *out) {
+    if (!L || !addr || !out) return -1;
+    if (L->accounts) {
+        if (!L->accounts->read) return -1;
+        return L->accounts->read(L->accounts->context, addr, out);
+    }
+    acct_t *a = ledger_acct(L, addr, 0);
+    if (!a) return L->record && L->record->failed ? -1 : 0;
+    *out = *a; return 1;
+}
+static int write_account(ledger_t *L, const acct_t *value) {
+    if (L->accounts) return !L->accounts->write ? -1 : L->accounts->write(L->accounts->context, value);
+    acct_t *a = ledger_acct(L, value->addr, 1);
+    if (!a) return -1;
+    *a = *value; return 0;
+}
+static int ensure_account(ledger_t *L, const uint8_t addr[32], acct_t *value) {
+    int found = ledger_read_account(L, addr, value);
+    if (found < 0) return -1;
+    if (!found) {
+        memset(value, 0, sizeof *value); memcpy(value->addr, addr, 32);
+        if (write_account(L, value)) return -1;
+    }
     return 0;
+}
+static int record_share(ledger_t *L, const uint8_t addr[32]) {
+    acct_t value;
+    if (ensure_account(L, addr, &value) || value.shares == UINT32_MAX) return -1;
+    value.shares++;
+    return write_account(L, &value);
+}
+int ledger_credit(ledger_t *L, const uint8_t addr[32], uint64_t amt) {
+    acct_t value;
+    if (ensure_account(L, addr, &value) || value.amt > UINT64_MAX - amt) return LEDGER_NOMEM;
+    value.amt += amt;
+    return write_account(L, &value) ? LEDGER_NOMEM : 0;
 }
 
 int ledger_apply_tx(ledger_t *L, const tx_t *t, const uint8_t miner[32]) {
-    acct_t *f = ledger_acct(L, t->from, 0);
-    if (!f || t->amount == 0 || t->nonce != f->nonce || f->nonce == UINT64_MAX)
+    acct_t from, recipient, reward = {0};
+    int found = ledger_read_account(L, t->from, &from);
+    if (found < 0) return LEDGER_NOMEM;
+    if (!found || t->amount == 0 || t->nonce != from.nonce || from.nonce == UINT64_MAX)
         return LEDGER_INVALID;
-    if (t->fee > UINT64_MAX - t->amount || f->amt < t->amount + t->fee) return LEDGER_INVALID;
+    if (t->fee > UINT64_MAX - t->amount || from.amt < t->amount + t->fee) return LEDGER_INVALID;
     if (L->txs == UINT64_MAX) return LEDGER_INVALID;
-    acct_t *to = ledger_acct(L, t->to, 1);
-    acct_t *m = t->fee ? ledger_acct(L, miner, 1) : NULL;
-    if (!to || (t->fee && !m)) return LEDGER_NOMEM;
-    /* The account allocations above may have grown L->a and invalidated
-     * pointers obtained before them. Reacquire all entries after growth. */
-    f = ledger_acct(L, t->from, 0);
-    to = ledger_acct(L, t->to, 0);
-    m = t->fee ? ledger_acct(L, miner, 0) : NULL;
-    if (!f || !to || (t->fee && !m)) return LEDGER_NOMEM;
-
-    u128 nf = (u128)f->amt - t->amount - t->fee;
-    if (to == f) nf += t->amount;
-    if (m == f) nf += t->fee;
-    u128 nt = to == f ? nf : (u128)to->amt + t->amount + (m == to ? t->fee : 0);
-    u128 nm = m && m != f && m != to ? (u128)m->amt + t->fee : 0;
+    if (ensure_account(L, t->to, &recipient) || (t->fee && ensure_account(L, miner, &reward))) return LEDGER_NOMEM;
+    int same_to = !memcmp(t->from, t->to, 32);
+    int miner_from = t->fee && !memcmp(t->from, miner, 32);
+    int miner_to = t->fee && !memcmp(t->to, miner, 32);
+    u128 nf = (u128)from.amt - t->amount - t->fee;
+    if (same_to) nf += t->amount;
+    if (miner_from) nf += t->fee;
+    u128 nt = same_to ? nf : (u128)recipient.amt + t->amount + (miner_to ? t->fee : 0);
+    u128 nm = t->fee && !miner_from && !miner_to ? (u128)reward.amt + t->fee : 0;
     if (nf > UINT64_MAX || nt > UINT64_MAX || nm > UINT64_MAX) return LEDGER_INVALID;
 
-    f->amt = (uint64_t)nf;
-    f->nonce++;
-    if (to != f) to->amt = (uint64_t)nt;
-    if (m && m != f && m != to) m->amt = (uint64_t)nm;
+    from.amt = (uint64_t)nf; from.nonce++;
+    if (write_account(L, &from)) return LEDGER_NOMEM;
+    if (!same_to) { recipient.amt = (uint64_t)nt; if (write_account(L, &recipient)) return LEDGER_NOMEM; }
+    if (t->fee && !miner_from && !miner_to) { reward.amt = (uint64_t)nm; if (write_account(L, &reward)) return LEDGER_NOMEM; }
     L->txs++;
     return 0;
 }
@@ -168,8 +196,9 @@ int pplns_pay(ledger_t *L, const uint8_t (*m)[32], const uint64_t *w, int cnt,
     u128 tot = 0;
     for (int i = 0; i < cnt; i++) tot += w[i];
     if (!tot) return ledger_credit(L, finder, pool);
-    for (int i = 0; i < cnt; i++) if (!ledger_acct(L, m[i], 1)) return LEDGER_NOMEM;
-    if (!ledger_acct(L, finder, 1)) return LEDGER_NOMEM;
+    acct_t ensured;
+    for (int i = 0; i < cnt; i++) if (ensure_account(L, m[i], &ensured)) return LEDGER_NOMEM;
+    if (ensure_account(L, finder, &ensured)) return LEDGER_NOMEM;
     uint64_t paid = 0;
     for (int i = 0; i < cnt; i++) {
         uint64_t v = (uint64_t)((u128)pool * w[i] / tot);
@@ -238,9 +267,7 @@ int ledger_build(ledger_t *L) {
         chain_view_t view;
         if (chain_read(path[j], &view)) goto fail;
         const entry_t *e = &view.entry;
-        acct_t *a = ledger_acct(L, e->s.miner, 1);
-        if (!a || a->shares == UINT32_MAX) goto fail;
-        a->shares++;
+        if (record_share(L, e->s.miner)) goto fail;
         for (int t = 0; t < e->ntx; t++) {
             int r = ledger_apply_tx(L, &e->txs[t], e->s.miner);
             if (r == LEDGER_NOMEM) goto fail;
@@ -348,9 +375,7 @@ static int apply_one(ledger_t *L, int idx) {
     unsigned slot = e->height % TAIL_N;
     c->tail[slot] = idx;
     memset(c->pay[slot], 0, sizeof c->pay[slot]);
-    acct_t *a = ledger_acct(L, e->s.miner, 1);
-    if (!a || a->shares == UINT32_MAX) return -1;
-    a->shares++;
+    if (record_share(L, e->s.miner)) return -1;
     for (int t = 0; t < e->ntx; t++)
         if (ledger_apply_tx(L, &e->txs[t], e->s.miner) == LEDGER_NOMEM || L->record->failed) return -1;
     for (int j = 0; j < e->nsci; j++)
@@ -391,6 +416,9 @@ static int apply_one(ledger_t *L, int idx) {
 #if CONSTELLA_RECOVERY
 #include "ledger_lmdb.inc"
 #endif
+#if CONSTELLA_STATE_LEDGER
+#include "ledger_disk.inc"
+#endif
 
 static int sync_replay(ledger_t *L) {
     ledger_t next = {0};
@@ -403,9 +431,17 @@ static int sync_replay(ledger_t *L) {
     return 0;
 }
 
-int ledger_tip(const ledger_t *L) { return L->cache ? L->cache->tip : -1; }
+int ledger_tip(const ledger_t *L) {
+#if CONSTELLA_STATE_LEDGER
+    if (L->disk && (!L->disk->loaded || L->disk->failed)) return -1;
+#endif
+    return L->cache ? L->cache->tip : -1;
+}
 
 int ledger_sync(ledger_t *L) {
+#if CONSTELLA_STATE_LEDGER
+    if (L->disk) return disk_sync(L);
+#endif
 #if CONSTELLA_RECOVERY
     if (recovery_enabled()) return durable_ledger_sync(L);
 #endif
@@ -466,6 +502,9 @@ int ledger_sync(ledger_t *L) {
 }
 
 void ledger_free(ledger_t *L) {
+#if CONSTELLA_STATE_LEDGER
+    if (L->disk) { state_db_close(L->disk->db); free(L->disk); }
+#endif
     if (L->cache) {
         for (int i = 0; i < UNDO_KEEP; i++) undo_free(L->cache->undo[i]);
         free(L->cache);

@@ -6,8 +6,16 @@
 typedef struct { int index, valid; chain_view_t view; } chain_slot;
 static chain_slot chain_cache[REC_CHAIN_CACHE];
 static uint64_t legacy_cursor, loading_cursor;
+#if CONSTELLA_STATE_LEDGER
+static uint8_t import_target[32];static int import_target_enabled;
+void chain_import_target(const uint8_t id[32]){import_target_enabled=id!=NULL;if(id)memcpy(import_target,id,32);}
+int chain_archive_before(uint32_t before,const char *a,const char *b,int qa,uint64_t budget){
+    if(recovery_archive_before(before,a,b,qa,budget))return -1;
+    memset(chain_cache,0,sizeof chain_cache);return 0;
+}
+#endif
 
-int chain_error(void) { return recovery_failed(); }
+int chain_error(void) { return recovery_failed() || recovery_archive_unavailable(); }
 
 static int record_valid(const uint8_t *record, size_t length) {
     uint8_t sum[32];
@@ -66,7 +74,7 @@ const entry_t *chain_entry(int index) {
     size_t length = sizeof record;
     if (recovery_get(REC_ENTRIES, key, sizeof key, record, &length) != 1 || decode_entry(&slot->view, index, record, length)) {
         slot->valid = 0;
-        recovery_fail("invalid or missing validated chain record");
+        if(!recovery_archive_unavailable())recovery_fail("invalid or missing validated chain record");
         return NULL;
     }
     slot->index = index; slot->valid = 1;
@@ -106,7 +114,8 @@ int chain_find(const uint8_t id[32]) {
     if (result != 1) return -1;
     entry_t entry;
     if (memcmp(saved, id, 32) || chain_header(index, &entry) || memcmp(entry.id, id, 32)) {
-        recovery_fail("validated ID index does not match its record"); return -1;
+        if(!recovery_archive_unavailable())recovery_fail("validated ID index does not match its record");
+        return -1;
     }
     return index;
 }
@@ -119,7 +128,8 @@ int chain_at_height(uint32_t height) {
     recovery_key(key, height);
     if (map_get(REC_CANONICAL, "CAN1", key, sizeof key, &index, id) != 1 ||
         chain_header(index, &entry) || entry.height != height || memcmp(entry.id, id, 32)) {
-        recovery_fail("canonical index does not match its record"); return -1;
+        if(!recovery_archive_unavailable())recovery_fail("canonical index does not match its record");
+        return -1;
     }
     return index;
 }
@@ -227,6 +237,10 @@ static int lmdb_chain_init(const char *directory, accept_fn callback) {
             if (fseeko(source, (off_t)legacy_cursor, SEEK_SET)) { fclose(source); goto failed; }
             uint8_t size[2], raw[SHARE_MSG_MAX], missing[32];
             while (legacy_cursor < (uint64_t)st.st_size) {
+#if CONSTELLA_STATE_LEDGER
+                entry_t current;
+                if(import_target_enabled && !chain_header(tip,&current) && !memcmp(current.id,import_target,32))break;
+#endif
                 if (chain_interrupted() || fread(size, 1, 2, source) != 2) { fclose(source); goto failed; }
                 size_t bytes = (size_t)size[0] | (size_t)size[1] << 8;
                 if (bytes < SHARE_SIZE + 4 || bytes > sizeof raw || fread(raw, 1, bytes, source) != bytes) { fclose(source); goto failed; }

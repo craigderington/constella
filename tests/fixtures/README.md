@@ -29,3 +29,25 @@ network identities and strict signing-key consensus. `low-order-keys.txt` covers
 all eight small-order Edwards points plus noncanonical encodings; C and Go
 consume the same rejection cases. Profile vectors also include C-signed
 transactions, independently verified by Go.
+
+Mainnet v5 now uses the November 30, 2026 00:00 UTC genesis. The earlier
+experimental history is retained unchanged as
+sync-fork.mainnet-v5-retired-20261120 for explicit wrong-genesis refusal checks.
+The new mainnet fixture/vectors are regenerated with the real C proof/signing
+code and independently checked in Python/Go; historical testnet profiles remain
+unchanged.
+
+## Experimental authenticated state storage
+
+`state-tree-v1.json` contains independent Python BLAKE2b-256 map roots and exact
+inclusion/absence proof bytes, including first/last-bit splits and deletion
+collapse. `state-commitment-v1.json` fixes typed keys, account/totals/context
+values and network/genesis/tip/count-bound checkpoint hashes. They do not select
+a new public network or replace any existing share-root fixture. C/LMDB and Go
+implementations consume these vectors; `tests/test_state_tree.py` independently
+rebuilds their map roots and proof bytes. See `docs/ten-year-storage.md`.
+
+`ledger-v5-before-owned.c` is the December 4 pre-refactor C ledger snapshot used
+only as an independent account/totals oracle. `tests/ledger_reference.c` renames
+its symbols and disables recovery/development storage. Never link it into an
+application or update it to mirror the new owned-account implementation.

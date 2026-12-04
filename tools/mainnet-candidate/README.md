@@ -5,6 +5,12 @@ frozen testnet release. They build the existing C network-4 node and Explorer
 `protocolv5,mainnet` profile. They do not supply a wallet, approved genesis freeze,
 production Compose profile, seed network or deployment instructions.
 
+November30 update: Craig selected genesis 2026-11-30 00:00UTC, chain
+c3a06d881699acdf. Current tooling/fixtures target that identity, not the retired
+September candidate. The current operator kits also include the separately
+qualified wallet and deployment templates; see docs/mainnet-host-reuse-cutover.md.
+The retained November20 archives are not the launch candidate.
+
 Run the disposable smoke test from the repository root:
 
 ```sh
@@ -21,11 +27,11 @@ context, excluding private untracked tests and operator state.
 Expected: `results.json` ends with `status: passed`, `release_approved: false`
 and every cleanup result zero. The test checks:
 
-- C static size at most 196,608 bytes, node/Explorer version identity, and the
+- C static size at most 294,912 bytes, node/Explorer version identity, and the
   Explorer's mainnet package tests.
 - A copied public fork fixture against the independent C ledger oracle.
 - Explicit refusal of testnet bytes placed in the candidate mainnet history
-  filename, preserving those bytes unchanged.
+  filename, and the retired September mainnet history, preserving bytes unchanged.
 - Two validation-only C nodes (`CONSTELLA_MINE=0`), private PostgreSQL and a
   disk-backed Explorer on two internal Docker networks, with no published ports.
 - Complete Explorer/C totals and full-tip agreement, a fresh complete account

@@ -26,6 +26,14 @@ int recovery_each(int database, int (*visit)(const void *, size_t, const void *,
 int recovery_count(int database, size_t *count);
 void recovery_checksum(uint8_t out[32], const void *value, size_t length);
 void recovery_fail(const char *operation);
+#if CONSTELLA_STATE_LEDGER
+int recovery_archive_unavailable(void);
+void recovery_archive_retry(void);
+int recovery_archive_before(uint32_t height,const char *a,const char *b,int qa,uint64_t byte_budget);
+#else
+static inline int recovery_archive_unavailable(void){return 0;}
+static inline void recovery_archive_retry(void){}
+#endif
 #else
 static inline int recovery_enabled(void) { return 0; }
 static inline int recovery_failed(void) { return 0; }

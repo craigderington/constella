@@ -1,5 +1,6 @@
-/* Prelaunch strict-signature candidate, not mainnet qualification. */
+/* November 30 launch genesis; release approval is recorded separately. */
 #define NETWORK_BLOCK_K 6
+#define GENESIS_TIME 1795996800ULL /* 2026-11-30 00:00:00 UTC */
 #define SHARE_VERSION 5
 #define NET_MAGIC 0x4d355443u
 #define NETWORK_MARKER 6

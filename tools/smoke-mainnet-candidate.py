@@ -18,8 +18,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
-CHAIN = 'e46fea4617869975'
-GENESIS = '7f047959fda8cb9a7d4c2c22a3636a3ee4c5c62057287dcd7f9cd7bea9eccbaa'
+CHAIN = 'c3a06d881699acdf'
+GENESIS = 'd7038d69d89efe5dd79c80cecfdd61771ac146e5644e39de3e225067398cc7fa'
 
 
 def digest(path):
@@ -86,7 +86,8 @@ def main():
             'third_party', 'LICENSE', 'THIRD_PARTY_NOTICES.md'], cwd=ROOT, text=True).splitlines()
         sources = set(tracked) | {'tools/mainnet-candidate/Dockerfile.node', 'tools/mainnet-candidate/Dockerfile.explorer',
                                   'tools/smoke-mainnet-candidate.py', 'tools/recovery.c',
-                                  'deploy/monitoring/checkpoint_client.c', 'third_party/lmdb/NOTICE'}
+                                  'deploy/monitoring/checkpoint_client.c', 'third_party/lmdb/NOTICE',
+                                  'tests/fixtures/sync-fork.mainnet-v5-retired-20261120'}
         context = out / 'context'
         context.mkdir()
         report['source_sha256'] = {}
@@ -151,18 +152,22 @@ def main():
         if oracle['genesis'] != GENESIS or not oracle['accounts'] or not oracle['known']:
             raise RuntimeError('Unexpected candidate fixture state')
         report['oracle'] = oracle
-        wrong = out / 'wrong-network'
-        wrong.mkdir()
-        shutil.copyfile(ROOT / 'tests/fixtures/sync-fork.testnet-v5', wrong / 'shares.mainnet-v5')
-        wrong_hash = digest(wrong / 'shares.mainnet-v5')
-        oneshot(prefix + '-wrong-network', [*hardened, '--network=none', '--user', user,
-            '--memory=256m', '--memory-swap=256m', '--cpus=0.25',
-            '-e', 'CONSTELLA_REINDEX=1',
-            '-v', str(wrong) + ':/data:rw', node_image], expected=1)
-        if 'fatal: cannot open data dir /data' not in (out / (prefix + '-wrong-network.stderr')).read_text():
-            raise RuntimeError('Wrong-network refusal reason not confirmed')
-        if digest(wrong / 'shares.mainnet-v5') != wrong_hash:
-            raise RuntimeError('Wrong-network history was changed')
+        for label, filename in [
+            ('wrong-network', 'sync-fork.testnet-v5'),
+            ('retired-mainnet', 'sync-fork.mainnet-v5-retired-20261120'),
+        ]:
+            wrong = out / label
+            wrong.mkdir()
+            shutil.copyfile(ROOT / 'tests/fixtures' / filename, wrong / 'shares.mainnet-v5')
+            wrong_hash = digest(wrong / 'shares.mainnet-v5')
+            oneshot(prefix + '-' + label, [*hardened, '--network=none', '--user', user,
+                '--memory=256m', '--memory-swap=256m', '--cpus=0.25',
+                '-e', 'CONSTELLA_REINDEX=1',
+                '-v', str(wrong) + ':/data:rw', node_image], expected=1)
+            if 'fatal: cannot open data dir /data' not in (out / (prefix + '-' + label + '.stderr')).read_text():
+                raise RuntimeError(label + ' refusal reason not confirmed')
+            if digest(wrong / 'shares.mainnet-v5') != wrong_hash:
+                raise RuntimeError(label + ' history was changed')
 
         for suffix in ('p2p', 'database'):
             name = prefix + '-' + suffix

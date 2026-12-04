@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"log"
 	"net/http"
@@ -46,9 +47,25 @@ func (s *Server) Routes() http.Handler {
 	m.HandleFunc("GET /api/blocks", s.apiBlocks)
 	m.HandleFunc("GET /api/share/{id}", s.apiShare)
 	m.HandleFunc("GET /api/address/{addr}", s.apiAddress)
+	m.HandleFunc("GET /api/coverage", s.apiCoverage)
 	m.HandleFunc("GET /healthz", s.healthz)
 	m.HandleFunc("GET /assets/{version}/{name}", s.ui.asset)
 	return m
+}
+
+func (s *Server) apiCoverage(w http.ResponseWriter, r *http.Request) {
+	coverage, err := s.st.HistoryCoverage(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if coverage == nil {
+		coverage = []store.HistoryCoverage{}
+	}
+	if err := json.NewEncoder(w).Encode(map[string]any{"ranges": coverage, "missing_history_is_zero": false}); err != nil {
+		log.Print(err)
+	}
 }
 
 // indexerStaleAfter bounds how old the indexer's "updated_at" meta (written
@@ -210,7 +227,11 @@ func (s *Server) shareData(ctx context.Context, sh *store.ShareRow) (*shareData,
 
 func (s *Server) share(w http.ResponseWriter, r *http.Request) {
 	sh, err := s.st.Share(r.Context(), r.PathValue("id"))
-	if err != nil || sh == nil {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if sh == nil {
 		s.missing(w, r, "No share matches "+r.PathValue("id")+".")
 		return
 	}
@@ -362,7 +383,11 @@ func (s *Server) apiBlocks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiShare(w http.ResponseWriter, r *http.Request) {
 	sh, err := s.st.Share(r.Context(), r.PathValue("id"))
-	if err != nil || sh == nil {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if sh == nil {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
 	}
@@ -381,6 +406,20 @@ func (s *Server) apiAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.addressData(r.Context(), addr)
+	if errors.Is(err, store.ErrColdHistory) {
+		a, accountErr := s.st.Account(r.Context(), addr)
+		if accountErr != nil {
+			http.Error(w, accountErr.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		out := map[string]any{"address": hexs(addr), "active": a != nil, "txs": nil, "payouts": nil, "historical_coverage": "archived; missing history is not zero activity"}
+		if a != nil {
+			out["balance"], out["nonce"], out["earned"] = a.Balance, a.Nonce, a.Earned
+			out["shares"], out["blocks"] = a.Shares, a.Blocks
+		}
+		writeJSON(w, out)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

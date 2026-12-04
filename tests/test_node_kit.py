@@ -13,6 +13,14 @@ spec.loader.exec_module(kit)
 
 
 class NodeKit(unittest.TestCase):
+    def test_retired_mainnet_identity_is_not_a_current_kit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {'format': 1, 'network': {'chain_id': 'e46fea4617869975'}, 'files': {}}
+            (root / 'manifest.json').write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'unknown kit network'):
+                kit.verify(root)
+
     def test_modified_unsafe_and_symlink_files_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

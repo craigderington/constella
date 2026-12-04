@@ -37,6 +37,9 @@ def source_archive(out):
                   'tests/test_node_kit.py',
                   'tools/render-whitepaper.py', 'tools/smoke-node-kit.py',
                   'tools/mainnet-miner.py', 'tests/test_mainnet_miner.py', 'tests/bench_accounts.c',
+                  'tests/test_mainnet_preflight.py', 'docs/mainnet-host-reuse-cutover.md',
+                  'docs/mainnet-launch-decisions.md',
+                  'tests/fixtures/sync-fork.mainnet-v5-retired-20261120',
                   'docs/500k-recovery-qualification.md']
     files = sorted(set(module.source_files() + [n for n in additional if (ROOT / n).is_file()] +
                        [str(p.relative_to(ROOT)) for p in (ROOT / 'deploy/mainnet').rglob('*') if p.is_file()]))
@@ -178,7 +181,9 @@ def main():
         (out / 'tools').mkdir()
         shutil.copy2(ROOT / 'tools/mainnet-miner.py', out / 'tools/mainnet-miner.py')
         (out / 'docs').mkdir()
-        for name in ('whitepaper.md', 'mainnet-readiness.md', 'mainnet-runbook.md', 'pre-mainnet-status.md', 'launch-risks.md'):
+        for name in ('whitepaper.md', 'mainnet-readiness.md', 'mainnet-runbook.md',
+                     'pre-mainnet-status.md', 'launch-risks.md',
+                     'mainnet-host-reuse-cutover.md', 'mainnet-launch-decisions.md'):
             shutil.copy2(ROOT / 'docs' / name, out / 'docs' / name)
     (out / '.dockerignore').write_text('**\n!Dockerfile\n!Dockerfile.explorer\n!bin/\n!bin/constella\n!bin/constella-explorer\n!licenses/\n!licenses/**\n!deploy/\n!deploy/public-testnet/\n!deploy/public-testnet/temperature.sh\n')
     manifest = {'format': 1, 'kind': 'native_node_kit', 'network': network, 'architecture': args.architecture,

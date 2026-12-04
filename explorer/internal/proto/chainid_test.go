@@ -42,7 +42,7 @@ func TestChainID(t *testing.T) {
 	if ShareVersion == 5 {
 		want = "2094b0868a27b032"
 		if BlockK == 6 {
-			want = "e46fea4617869975"
+			want = "c3a06d881699acdf"
 		}
 	}
 

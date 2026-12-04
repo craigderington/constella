@@ -34,6 +34,7 @@ type Accumulator struct {
 	seen       map[scienceKey]bool
 	epoch      uint32
 	generation uint64
+	owned      bool // transaction-backed reads; retain totals/context only
 }
 
 // LedgerUpdate is speculative until persistence succeeds and Commit is called.
@@ -107,6 +108,13 @@ func (a *Accumulator) Tip() *Node      { return a.tip }
 // of any depth requests full replay; LedgerBatch is not a consensus cutoff.
 // A large backlog is committed in successive bounded batches.
 func (a *Accumulator) Prepare(tip *Node) (*LedgerUpdate, error) {
+	if a.owned {
+		return nil, errors.New("owned accounting requires a transaction reader")
+	}
+	return a.prepare(tip, a.ledger)
+}
+
+func (a *Accumulator) prepare(tip *Node, base *Ledger) (*LedgerUpdate, error) {
 	if tip == nil || tip.Height < a.tip.Height {
 		return nil, ErrLedgerReorg
 	}
@@ -139,7 +147,7 @@ func (a *Accumulator) Prepare(tip *Node) (*LedgerUpdate, error) {
 	}
 	slices.Reverse(nodes)
 	l := ledgerTotals(a.ledger, map[proto.Hash]*Account{})
-	l.base = a.ledger
+	l.base = base
 	l.Applied, l.SciPayable = map[TxKey]bool{}, map[TxKey]bool{}
 	u := &LedgerUpdate{Base: a.tip.ID, Tip: target, Nodes: nodes, Delta: l,
 		owner: a, generation: a.generation, window: slices.Clone(a.window), seen: maps.Clone(a.seen), epoch: a.epoch}
@@ -233,8 +241,12 @@ func (a *Accumulator) Commit(u *LedgerUpdate) error {
 	if u == nil || u.owner != a || u.generation != a.generation || u.Base != a.tip.ID {
 		return errors.New("stale incremental ledger update")
 	}
-	maps.Copy(a.ledger.Accounts, u.Delta.Accounts)
-	a.ledger = ledgerTotals(u.Delta, a.ledger.Accounts)
+	if a.owned {
+		a.ledger = ledgerTotals(u.Delta, nil)
+	} else {
+		maps.Copy(a.ledger.Accounts, u.Delta.Accounts)
+		a.ledger = ledgerTotals(u.Delta, a.ledger.Accounts)
+	}
 	a.tip, a.window, a.seen, a.epoch = u.Tip, u.window, u.seen, u.epoch
 	a.generation++
 	return nil

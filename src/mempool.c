@@ -31,8 +31,11 @@ static int add(const tx_t *t, ledger_t *L, int check_sig) {
     /* Preserve duplicate replies even at capacity, but spend no signature
      * work on full pools, unfunded senders, nonce gaps or overspends. */
     if (np >= MP_MAX) return MP_FULL;
-    const acct_t *a = ledger_acct(L, t->from, 0);
-    if (!a) return MP_BADSTATE;
+    acct_t account;
+    int found = ledger_read_account(L, t->from, &account);
+    if (found < 0) return MP_ERROR;
+    if (!found) return MP_BADSTATE;
+    const acct_t *a = &account;
     uint64_t cnt, spend;
     pending(t->from, &cnt, &spend);
     if (cnt > UINT64_MAX - a->nonce || t->nonce != a->nonce + cnt) return MP_BADSTATE;
@@ -45,14 +48,19 @@ static int add(const tx_t *t, ledger_t *L, int check_sig) {
 
 int mempool_add(const tx_t *t, ledger_t *L) { return add(t, L, 1); }
 
-void mempool_revalidate(ledger_t *L) {
+int mempool_revalidate(ledger_t *L) {
     tx_t *old = malloc(sizeof P);
-    if (!old) return;
+    if (!old) return 0;
     int n = np;
     memcpy(old, P, (size_t)n * sizeof *old);
     np = 0;
-    for (int i = 0; i < n; i++) add(&old[i], L, 0);   /* sigs already checked */
-    free(old);
+    for (int i = 0; i < n; i++) if (add(&old[i], L, 0) == MP_ERROR) {
+        /* A local read error is not a reason to discard wallet announcements. */
+        memcpy(P, old, (size_t)n * sizeof *old); np = n;
+        for (int j = 0; j < n; j++) tx_id(ids[j], &P[j]);
+        free(old); return -1;
+    }
+    free(old); return 0;
 }
 
 int mempool_select(tx_t *out, int max) {
@@ -79,10 +87,15 @@ int mempool_select(tx_t *out, int max) {
 }
 
 uint64_t mempool_next_nonce(ledger_t *L, const uint8_t addr[32]) {
-    const acct_t *a = ledger_acct(L, addr, 0);
+    acct_t account;
+    int found = ledger_read_account(L, addr, &account);
+    if (found < 0) return UINT64_MAX;
+    return mempool_pending_nonce(addr, found ? account.nonce : 0);
+}
+
+uint64_t mempool_pending_nonce(const uint8_t addr[32], uint64_t nonce) {
     uint64_t cnt, spend;
     pending(addr, &cnt, &spend);
-    uint64_t nonce = a ? a->nonce : 0;
     return cnt > UINT64_MAX - nonce ? UINT64_MAX : nonce + cnt;
 }
 

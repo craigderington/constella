@@ -594,13 +594,18 @@ fn selected_network_has_separate_keys_receipts_and_labels() {
     }));
     assert!(MINING_STATE_PATH.contains("mining"));
     assert_ne!(STATE_PATH, MINING_STATE_PATH);
-    for chain in ["2094b0868a27b032", "743c9132822e62ea", "e46fea4617869975"] {
+    for chain in [
+        "2094b0868a27b032",
+        "743c9132822e62ea",
+        "e46fea4617869975",
+        "c3a06d881699acdf",
+    ] {
         let mut state = Store::memory().data;
         state["chain_id"] = json!(chain);
         assert_eq!(Store::validate(&state).is_ok(), chain == CHAIN);
     }
     if cfg!(feature = "mainnet") {
-        assert_eq!(CHAIN, "e46fea4617869975");
+        assert_eq!(CHAIN, "c3a06d881699acdf");
         assert_eq!(NETWORK, "mainnet-v5");
         assert!(STATE_PATH.contains("mainnet"));
         assert!(MINING_STATE_PATH.contains("mainnet"));

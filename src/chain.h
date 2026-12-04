@@ -65,6 +65,10 @@ static inline int chain_header(int idx, entry_t *header) {
     return 0;
 }
 int chain_error(void);
+#if CONSTELLA_STATE_LEDGER
+int chain_archive_before(uint32_t before,const char *a,const char *b,int qa,uint64_t byte_budget);
+void chain_import_target(const uint8_t id[32]);
+#endif
 void chain_set_interrupt(int (*interrupted)(void));
 int chain_interrupted(void);
 int            chain_count(void);

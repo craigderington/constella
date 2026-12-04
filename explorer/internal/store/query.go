@@ -1,9 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
+	"github.com/craigderington/constella/explorer/internal/proto"
 	"strconv"
 	"strings"
 	"time"
@@ -107,6 +110,9 @@ func scanClaims(rows *sql.Rows, err error) ([]ClaimRow, error) {
 // claims_g. Rank narrow identifiers first: fetching every claim's prime and
 // other display fields before LIMIT makes the historical join much costlier.
 func (s *Store) TopClaims(ctx context.Context, limit int) ([]ClaimRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanClaims(s.DB.QueryContext(ctx, `WITH ranked AS MATERIALIZED (
 		SELECT c.uid, sh.height FROM claims c
 		JOIN shares sh ON sh.id = c.share_id WHERE sh.on_main
@@ -117,6 +123,9 @@ func (s *Store) TopClaims(ctx context.Context, limit int) ([]ClaimRow, error) {
 }
 
 func (s *Store) Stats(ctx context.Context) (*Stats, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	st := &Stats{Meta: map[string]string{}}
 	rows, err := s.DB.QueryContext(ctx, `SELECT key, value FROM meta`)
 	if err != nil {
@@ -150,27 +159,42 @@ func (s *Store) Stats(ctx context.Context) (*Stats, error) {
 }
 
 func (s *Store) RecentBlocks(ctx context.Context, limit int) ([]ShareRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanShares(s.DB.QueryContext(ctx, `SELECT `+shareCols+` FROM shares
 		WHERE on_main AND is_block ORDER BY height DESC LIMIT $1`, limit))
 }
 
 func (s *Store) RecentShares(ctx context.Context, limit int) ([]ShareRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanShares(s.DB.QueryContext(ctx, `SELECT `+shareCols+` FROM shares
 		WHERE on_main ORDER BY height DESC LIMIT $1`, limit))
 }
 
 func (s *Store) Records(ctx context.Context, limit int) ([]ShareRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanShares(s.DB.QueryContext(ctx, `SELECT `+shareCols+` FROM shares
 		WHERE on_main AND is_block ORDER BY tlen DESC, bits DESC, height ASC LIMIT $1`, limit))
 }
 
 func (s *Store) MinerShares(ctx context.Context, addr []byte, limit int) ([]ShareRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanShares(s.DB.QueryContext(ctx, `SELECT `+shareCols+` FROM shares
 		WHERE miner = $1 AND on_main ORDER BY height DESC LIMIT $2`, addr, limit))
 }
 
 // Share finds a share by full id or hex prefix (at least 6 hex chars).
 func (s *Store) Share(ctx context.Context, idHex string) (*ShareRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	idHex = strings.ToLower(idHex)
 	var rows []ShareRow
 	var err error
@@ -187,6 +211,9 @@ func (s *Store) Share(ctx context.Context, idHex string) (*ShareRow, error) {
 }
 
 func (s *Store) ShareAtHeight(ctx context.Context, h int) (*ShareRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	rows, err := scanShares(s.DB.QueryContext(ctx, `SELECT `+shareCols+` FROM shares WHERE on_main AND height = $1`, h))
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -214,11 +241,17 @@ func scanTxs(rows *sql.Rows, err error) ([]TxRow, error) {
 const txCols = `t.id, t.share_id, t.idx, t.from_addr, t.to_addr, t.amount, t.fee, t.nonce, t.status, s.height, s.time`
 
 func (s *Store) ShareTxs(ctx context.Context, id []byte) ([]TxRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanTxs(s.DB.QueryContext(ctx, `SELECT `+txCols+` FROM txs t JOIN shares s ON s.id = t.share_id
 		WHERE t.share_id = $1 ORDER BY t.idx`, id))
 }
 
 func (s *Store) AddressTxs(ctx context.Context, addr []byte, limit int) ([]TxRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanTxs(s.DB.QueryContext(ctx, `SELECT `+txCols+` FROM txs t JOIN shares s ON s.id = t.share_id
 		WHERE (t.from_addr = $1 OR t.to_addr = $1) AND t.status <> 'orphaned'
 		ORDER BY s.height DESC, t.idx DESC LIMIT $2`, addr, limit))
@@ -241,16 +274,42 @@ func scanPayouts(rows *sql.Rows, err error) ([]PayoutRow, error) {
 }
 
 func (s *Store) BlockPayouts(ctx context.Context, id []byte) ([]PayoutRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanPayouts(s.DB.QueryContext(ctx, `SELECT p.block_id, p.addr, p.amount, s.height, s.time
 		FROM payouts p JOIN shares s ON s.id = p.block_id WHERE p.block_id = $1 ORDER BY p.amount DESC`, id))
 }
 
 func (s *Store) AddressPayouts(ctx context.Context, addr []byte, limit int) ([]PayoutRow, error) {
+	if err := requireFullHistory(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	return scanPayouts(s.DB.QueryContext(ctx, `SELECT p.block_id, p.addr, p.amount, s.height, s.time
 		FROM payouts p JOIN shares s ON s.id = p.block_id WHERE p.addr = $1 ORDER BY s.height DESC LIMIT $2`, addr, limit))
 }
 
 func (s *Store) Account(ctx context.Context, addr []byte) (*AccountRow, error) {
+	if err := requireVerified(ctx, s.DB); err != nil {
+		return nil, err
+	}
+	var authenticated bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT to_regclass('constella_auth_checkpoint') IS NOT NULL`).Scan(&authenticated); err != nil {
+		return nil, err
+	}
+	if authenticated {
+		if len(addr) != 32 {
+			return nil, errors.New("invalid account address")
+		}
+		_, a, found, _, err := s.PublishedAccount(ctx, proto.Hash(addr))
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, nil
+		}
+		return &AccountRow{Addr: bytes.Clone(addr), Balance: a.Balance, Nonce: a.Nonce, Earned: a.Earned, Shares: int(a.Shares), Blocks: int(a.Blocks)}, nil
+	}
 	a := &AccountRow{Addr: addr}
 	err := s.DB.QueryRowContext(ctx, `SELECT balance, nonce, shares, blocks, earned FROM accounts WHERE addr = $1`, addr).
 		Scan(&a.Balance, &a.Nonce, &a.Shares, &a.Blocks, &a.Earned)
@@ -261,6 +320,9 @@ func (s *Store) Account(ctx context.Context, addr []byte) (*AccountRow, error) {
 }
 
 func (s *Store) TopAccounts(ctx context.Context, limit int) ([]AccountRow, error) {
+	if err := requireVerified(ctx, s.DB); err != nil {
+		return nil, err
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT addr, balance, nonce, shares, blocks, earned FROM accounts
 		ORDER BY balance DESC LIMIT $1`, limit)
 	if err != nil {

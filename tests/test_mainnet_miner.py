@@ -52,5 +52,17 @@ class Gates(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('not approved/frozen',result.stderr)
 
+    def test_retired_candidate_cannot_release_even_with_approval_flags(self):
+        network = json.loads((ROOT / 'release/mainnet-candidate.json').read_text())
+        network.update(chain_id='e46fea4617869975', mainnet_approved=True, network_frozen=True)
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / 'retired-network.json'
+            manifest.write_text(json.dumps(network))
+            result = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',
+                '--env-file', '/nonexistent/never-read.env', '--manifest', str(manifest),
+                '--expected-image', 'sha256:'+'a'*64], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('wrong profile', result.stderr)
+
 
 if __name__ == '__main__': unittest.main()
