@@ -29,11 +29,11 @@
       <option value="mainnet" {{if eq network "mainnet"}}selected{{else}}disabled{{end}}>Mainnet{{if ne network "mainnet"}} — not launched{{end}}</option>
     </select>
   </div>
-  <nav aria-label="Primary"><a href="/">Overview</a><a href="/records">Records</a><a href="https://stats.catasterism.xyz">Stats</a></nav>
+  <nav aria-label="Primary"><a href="/">Overview</a><a href="/observatory">Observatory</a><a href="/records">Records</a><a href="https://stats.catasterism.xyz">Stats</a></nav>
   <form class="search" action="/search" role="search">
     <input name="q" aria-label="Search" placeholder="Height, share id or address" autocomplete="off">
   </form>
-  {{template "ledger-status" .}}
+  {{if eq .Title "Observatory"}}<span id="ledger-status" class="pulse">Proof verification · not payment finality</span>{{else}}{{template "ledger-status" .}}{{end}}
 </div></header>
 <main class="wrap" id="live">{{template "main" .}}</main>
 <footer><div class="wrap">

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,8 +25,8 @@ import (
 //go:embed templates/*.html static/*.css static/*.js
 var tfs embed.FS
 
-var pageNames = []string{"overview", "share", "address", "records", "missing"}
-var assetNames = []string{"explorer.css", "explorer.js"}
+var pageNames = []string{"overview", "share", "address", "records", "missing", "observatory"}
+var assetNames = []string{"explorer.css", "explorer.js", "observatory.css", "observatory.js"}
 
 type uiBundle struct {
 	id     string
@@ -129,6 +130,7 @@ func compileUI(files map[string][]byte, id string) (*uiBundle, error) {
 		"overview": {&overviewData{Latest: &row, Blocks: []store.ShareRow{row}, Shares: []store.ShareRow{row}, Top: []store.AccountRow{*account}}, &overviewData{}},
 		"share":    {&shareData{S: &row}, nil}, "address": {&addressData{Addr: account.Addr, Acct: account}, &addressData{Addr: account.Addr}},
 		"records": {[]store.ShareRow{row}, []store.ShareRow(nil)}, "missing": {"UI validation", nil},
+		"observatory": {nil},
 	}
 	for name, values := range data {
 		for _, value := range values {
@@ -192,7 +194,7 @@ func (u *UI) asset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentType := "text/css; charset=utf-8"
-	if r.PathValue("name") == "explorer.js" {
+	if strings.HasSuffix(r.PathValue("name"), ".js") {
 		contentType = "text/javascript; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", contentType)

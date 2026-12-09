@@ -385,6 +385,9 @@ static void on_accept(int idx, int is_tip) {
                 if (scipool[j].k == e->sci[i].k) { scipool[j] = scipool[--nscipool]; break; }
     }
     if (!live) return;
+    if (observe_enabled()) observe_event(OBS_ACCEPTED, 0, NULL, e->id, e->height,
+        e->s.time + 600 < (uint64_t)now_sec() ? OBS_HISTORY : 0,
+        (uint16_t)e->tlen, OBS_RTT_UNKNOWN);
     int recent = (int64_t)e->s.time + 600 >= now_sec();
     if (recent) {
         uint8_t msg[SHARE_MSG_MAX];
@@ -549,9 +552,14 @@ static void on_msg(int peer, uint8_t type, const uint8_t *p, uint16_t len) {
     if (type == MSG_HELLO && len == 32) {
         if (chain_find(p) < 0) request_chain(peer, p);
     } else if (type == MSG_SHARE) {
+        net_observe_share(peer, OBS_RECEIVED, p, len, 0);
         cur_src = peer;
         int r = submit_share(p, len, miss);
         cur_src = -1;
+        unsigned observation = r == CH_TIP || r == CH_ACCEPT ? OBS_CHECKED :
+            r == CH_DUP ? OBS_DUPLICATE : r == CH_ORPHAN ? OBS_ORPHAN :
+            r == CH_ERROR ? OBS_LOCAL_ERROR : OBS_REJECTED;
+        net_observe_share(peer, observation, p, len, (uint16_t)r);
         if (peer >= 0 && peer < 64 &&
             (r == CH_TIP || r == CH_ACCEPT || r == CH_DUP)) {
             share_t s;
@@ -815,6 +823,7 @@ int node_run(void) {
 
     int64_t t_status = now_sec() + 30;
     uint64_t last_scan = 0;
+    uint64_t observation_at = 0;
     uint32_t last_blocks = L.blocks;
     struct pollfd pf[64];
     while (running) {
@@ -843,6 +852,13 @@ int node_run(void) {
         if (job_dirty) { update_job(); job_dirty = 0; }
         int64_t t = now_sec();
         net_tick();
+        if (observe_enabled() && now_ns() >= observation_at) {
+            observation_at = now_ns() + 2000000000ULL;
+            entry_t observed;
+            if (ledger_tip(&L) == chain_tip() && !read_header(ledger_tip(&L), &observed))
+                observe_event(OBS_STATUS, 0, NULL, observed.id, observed.height,
+                    mining_enabled ? OBS_MINING : 0, 0, OBS_RTT_UNKNOWN);
+        }
         if (t >= t_status) {
             uint64_t sc = atomic_load(&miner_scanned);
             entry_t header;

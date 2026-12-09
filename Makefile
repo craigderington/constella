@@ -13,7 +13,7 @@ SIZE_MAX_BYTES ?= 196608
 V5_SIZE_MAX_BYTES ?= 294912
 
 CORE := src/blake2b.c src/bn.c src/share.c src/science.c src/tx.c src/wallet.c src/sieve.c src/throttle.c \
-        src/miner.c src/chain.c src/ledger.c src/mempool.c src/resolve.c src/net.c src/util.c src/addr.c src/vendor/monocypher.c
+        src/miner.c src/chain.c src/ledger.c src/mempool.c src/resolve.c src/net.c src/util.c src/addr.c src/observe.c src/vendor/monocypher.c
 APP  := src/node.c src/cli.c src/main.c
 RECOVERY_CORE := src/recovery.c src/vendor/lmdb/mdb.c src/vendor/lmdb/midl.c
 
@@ -134,6 +134,18 @@ size: constella
 EXPLORER_TAGS ?= protocolv5
 VCS_REF ?= $(shell git rev-parse --verify HEAD 2>/dev/null || echo unknown)
 
+# Local, verified historical playback. No DB, keys, mining or P2P connection.
+.PHONY: observatory-preview
+observatory-preview:
+	cd explorer && go run -mod=vendor -tags "protocolv5 recoverytestnet" ./cmd/explorer --observatory-replay ../tests/fixtures/sync-fork.testnet-recovery-1
+
+.PHONY: observatory-node
+observatory-node: constella-testnet-recovery-1-observe constella-observatory
+	python3 tools/observatory-node.py
+
+constella-observatory: $(shell rg --files explorer -g '*.go' -g '*.html' -g '*.css' -g '*.js' -g 'go.mod' -g 'go.sum')
+	cd explorer && go build -mod=vendor -tags "protocolv5 recoverytestnet" -o ../$@ ./cmd/explorer
+
 explorer-test:
 # -count=1 is load-bearing, not caution. params_test.go is the C/Go drift
 # guard and it reads src/params.h and src/science.h with os.ReadFile at
@@ -218,7 +230,7 @@ wallet-install: wallet
 	install -m 755 $(WALLET_BIN) $(DESTDIR)$(PREFIX)/bin/constella-wallet
 
 clean:
-	rm -f constella test_constella thermal_sim constella-explorer gate_snapshot test_chain_storage bench_ledger test_peer_budget test_recovery_store test_recovery_node constella-recovery recovery-audit \
+	rm -f constella test_constella thermal_sim constella-explorer gate_snapshot test_chain_storage bench_ledger test_peer_budget test_recovery_store test_recovery_node constella-recovery recovery-audit test_state_tree bench_state_tree test_ledger_disk constella-state-dev constella-state-dev-mainnet disk-ledger-audit-mainnet constella-state-explorer-dev constella-state-explorer-dev-mainnet \
 	  constella-testnet-v4 constella-mainnet-v4 constella-explorer-testnet-v4 constella-explorer-mainnet-v4 test_node_work test_ledger_incremental constella-testnet-v5 constella-mainnet-v5 constella-explorer-testnet-v5 constella-explorer-mainnet-v5 constella-wallet-core wallet/tests/peer-test wallet/tests/chain-test
 
 .PHONY: all testnet testnet-size mainnet-size v5-size-limit release-check release-test fast unit test size explorer explorer-test gate-test storage-test ledger-test recovery-store-test recovery-test clean protocol-test candidate-build peer-test node-work-test validator-test wallet wallet-stage1 wallet-test wallet-mining-test wallet-install
@@ -232,6 +244,29 @@ constella-recovery-testnet-1: $(CORE) $(RECOVERY_CORE) tools/recovery.c src/*.h 
 
 recovery-testnet-size: constella-testnet-recovery-1
 	@sz=$$(stat -c %s $<); echo "recovery testnet: $$sz bytes (limit $(V5_SIZE_MAX_BYTES))"; test $$sz -le $(V5_SIZE_MAX_BYTES)
+
+# Explicit instrumented candidate; normal and frozen node binaries are separate.
+constella-testnet-recovery-1-observe: $(CORE) $(APP) $(RECOVERY_CORE) src/*.h src/*.inc
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=5 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_OBSERVE=1 -o $@ $(CORE) $(RECOVERY_CORE) $(APP) $(LDFLAGS)
+
+.PHONY: observatory-node-size
+observatory-node-size: constella-testnet-recovery-1-observe
+	@sz=$$(stat -c %s $<); echo "observed recovery node: $$sz bytes (limit $(V5_SIZE_MAX_BYTES))"; test $$sz -le $(V5_SIZE_MAX_BYTES)
+
+tests/observe-probe: $(CORE) src/node.c tests/observe_probe.c tests/network_probe.c src/*.h
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=5 -Isrc -o $@ $(filter-out src/chain.c,$(CORE)) src/node.c tests/observe_probe.c $(LDFLAGS)
+
+test_observe: $(CORE) tests/test_observe.c src/*.h
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=5 -DCONSTELLA_OBSERVE=1 -Isrc -o $@ $(CORE) tests/test_observe.c $(LDFLAGS)
+
+test_observe_network: $(CORE) tests/test_observe_network.c src/*.h
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=5 -DCONSTELLA_OBSERVE=1 -Isrc -o $@ $(filter-out src/net.c,$(CORE)) tests/test_observe_network.c $(LDFLAGS)
+
+.PHONY: observatory-test
+observatory-test: test_observe test_observe_network constella-testnet-recovery-1-observe constella-observatory tests/observe-probe
+	./test_observe
+	./test_observe_network
+	python3 tests/test_observatory_mesh.py
 
 recovery-testnet-wallet:
 	RUSTC="$(WALLET_RUSTC)" $(WALLET_BUILD_ENV) CARGO_TARGET_DIR=target-recovery-1 cargo build --manifest-path wallet/Cargo.toml --locked --release --features recovery-testnet --target $(WALLET_TARGET)
@@ -254,3 +289,59 @@ mainnet-wallet:
 	"wallet/target-mainnet/$(WALLET_TARGET)/release/constella-wallet" --profile
 
 .PHONY: mainnet-wallet
+
+# Ten-year storage development is isolated from every live/candidate profile.
+test_state_tree: src/state_tree.c src/state_tree.h src/state_lmdb.c src/state_lmdb.h src/state_commitment.c src/state_commitment.h tests/state_tree_driver.c src/blake2b.c src/vendor/monocypher.c src/vendor/lmdb/mdb.c src/vendor/lmdb/midl.c
+	$(CC) $(CFLAGS) -Isrc -o $@ src/state_tree.c src/state_lmdb.c src/state_commitment.c src/blake2b.c src/vendor/monocypher.c src/vendor/lmdb/mdb.c src/vendor/lmdb/midl.c tests/state_tree_driver.c $(LDFLAGS)
+
+state-tree-c-test: test_state_tree
+	python3 -B tests/test_state_tree.py -v
+
+state-tree-test: state-tree-c-test
+	cd explorer && go test -mod=vendor -race -count=1 ./internal/statetree
+
+.PHONY: state-tree-c-test state-tree-test
+
+bench_state_tree: src/state_tree.c src/state_tree.h src/state_lmdb.c src/state_lmdb.h src/state_commitment.c src/state_commitment.h tests/bench_state_tree.c src/blake2b.c src/vendor/monocypher.c src/vendor/lmdb/mdb.c src/vendor/lmdb/midl.c
+	$(CC) $(CFLAGS) -Isrc -o $@ src/state_tree.c src/state_lmdb.c src/state_commitment.c src/blake2b.c src/vendor/monocypher.c src/vendor/lmdb/mdb.c src/vendor/lmdb/midl.c tests/bench_state_tree.c $(LDFLAGS)
+
+test_ledger_disk: $(CORE) $(RECOVERY_CORE) src/*.h src/*.inc tests/test_ledger_disk.c tests/ledger_reference.c tests/fixtures/ledger-v5-before-owned.c src/state_tree.c src/state_commitment.c src/cold_store.c src/state_snapshot.c
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=3 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o $@ $(filter-out src/chain.c src/ledger.c,$(CORE)) $(RECOVERY_CORE) src/state_tree.c src/state_commitment.c src/cold_store.c src/state_snapshot.c tests/test_ledger_disk.c tests/ledger_reference.c $(LDFLAGS)
+
+disk-ledger-test: test_ledger_disk constella-state-dev constella-state-dev-mainnet
+	./test_ledger_disk
+	python3 -B tests/test_state_validator.py -v
+
+.PHONY: disk-ledger-test
+
+# Requires an explicitly selected disposable Postgres fixture. The normal
+# Explorer/node entry points never select this experimental SQL backend.
+state-sql-test:
+	@test -n "$$EXPLORER_TEST_DB" || { echo 'EXPLORER_TEST_DB must name a disposable test database' >&2; exit 1; }
+	cd explorer && go test -mod=vendor -race -count=1 -tags protocolv5 ./internal/consensus ./internal/statetree ./cmd/state-explorer
+	cd explorer && go test -mod=vendor -race -count=1 -tags protocolv5 ./internal/store -run '^TestAuthenticatedSQL'
+
+state-sql-dev:
+	cd explorer && go build -mod=vendor -tags protocolv5 -o ../constella-state-explorer-dev ./cmd/state-explorer
+
+state-sql-dev-mainnet:
+	cd explorer && go build -mod=vendor -tags protocolv5,mainnet -o ../constella-state-explorer-dev-mainnet ./cmd/state-explorer
+
+# Lifecycle SQL tests use a disposable database, never an existing Explorer.
+state-lifecycle-test: disk-ledger-test
+	@test -n "$$EXPLORER_TEST_DB" || { echo 'EXPLORER_TEST_DB must name a disposable test database' >&2; exit 1; }
+	cd explorer && go test -mod=vendor -race -count=1 -tags protocolv5 ./internal/storagepack
+	cd explorer && go test -mod=vendor -race -count=1 -tags protocolv5 ./internal/store -run '^Test(Snapshot|Partition|Archive)'
+	cd explorer && go test -mod=vendor -race -count=1 -tags protocolv5 ./internal/web -run '^TestArchivedCoverage'
+
+.PHONY: state-sql-test state-sql-dev state-sql-dev-mainnet state-lifecycle-test
+
+# Offline only: no node main loop, P2P listener, miner or wallet commands.
+constella-state-dev: $(CORE) $(RECOVERY_CORE) src/*.h src/*.inc src/state_tree.c src/state_lmdb.c src/state_commitment.c tools/state-validator.c src/cold_store.c src/state_snapshot.c
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=3 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o $@ $(CORE) $(RECOVERY_CORE) src/state_tree.c src/state_lmdb.c src/state_commitment.c src/cold_store.c src/state_snapshot.c tools/state-validator.c $(LDFLAGS)
+
+constella-state-dev-mainnet: $(CORE) $(RECOVERY_CORE) src/*.h src/*.inc src/state_tree.c src/state_lmdb.c src/state_commitment.c tools/state-validator.c src/cold_store.c src/state_snapshot.c
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=4 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o $@ $(CORE) $(RECOVERY_CORE) src/state_tree.c src/state_lmdb.c src/state_commitment.c src/cold_store.c src/state_snapshot.c tools/state-validator.c $(LDFLAGS)
+
+disk-ledger-audit-mainnet: $(CORE) $(RECOVERY_CORE) src/*.h src/*.inc src/state_tree.c src/state_lmdb.c src/state_commitment.c tests/disk_ledger_audit.c tests/ledger_reference.c tests/fixtures/ledger-v5-before-owned.c src/cold_store.c src/state_snapshot.c
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=4 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o $@ $(CORE) $(RECOVERY_CORE) src/state_tree.c src/state_lmdb.c src/state_commitment.c src/cold_store.c src/state_snapshot.c tests/disk_ledger_audit.c tests/ledger_reference.c $(LDFLAGS)

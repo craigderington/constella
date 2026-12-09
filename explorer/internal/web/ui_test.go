@@ -80,6 +80,8 @@ func TestUIReloadRollbackAndVersionedAssets(t *testing.T) {
 		{first.id, "explorer.css", "first-release", 200},
 		{second.id, "explorer.css", "second-release", 200},
 		{second.id, "explorer.js", "", 200},
+		{second.id, "observatory.js", "", 200},
+		{second.id, "observatory.css", "", 200},
 		{second.id, "cloud.env", "", 404},
 		{"unknown", "explorer.css", "", 404},
 	} {
@@ -90,6 +92,9 @@ func TestUIReloadRollbackAndVersionedAssets(t *testing.T) {
 		}
 		if w.Code == 200 && !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 			t.Fatal("versioned asset lacks immutable caching")
+		}
+		if tc.file == "observatory.js" && w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+			t.Fatal("observatory JS cannot execute with nosniff")
 		}
 	}
 	switchBundle(t, root, "first")
@@ -105,6 +110,8 @@ func TestInvalidUIRetainsLastGoodRelease(t *testing.T) {
 		{"unknown-asset", "templates/overview.html", `{{define "main"}}{{asset "missing.js"}}{{end}}`},
 		{"empty-branch", "templates/overview.html", `{{define "main"}}{{if .Data.Latest}}ok{{else}}{{.Data.NoSuchField}}{{end}}{{end}}`},
 		{"empty-asset", "static/explorer.js", ""},
+		{"observatory-field", "templates/observatory.html", `{{define "main"}}{{.Data.NoSuchField}}{{end}}`},
+		{"observatory-empty-asset", "static/observatory.js", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

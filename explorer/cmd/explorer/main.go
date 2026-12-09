@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/craigderington/constella/explorer/internal/indexer"
+	"github.com/craigderington/constella/explorer/internal/observatory"
 	"github.com/craigderington/constella/explorer/internal/p2p"
 	"github.com/craigderington/constella/explorer/internal/proto"
 	"github.com/craigderington/constella/explorer/internal/store"
@@ -36,6 +37,9 @@ func main() {
 	showVersion := flag.Bool("version", false, "print release and network identity without opening a database")
 	checkUI := flag.String("check-ui", "", "validate a presentation directory without connecting to a database or node")
 	reindex := flag.String("reindex-from", "", "offline: validate a framed raw-history file into explicit EXPLORER_DB; no HTTP or node connection")
+	replay := flag.String("observatory-replay", "", "preview a small verified framed-history fixture without database, mining, keys or P2P")
+	observeSocket := flag.String("observatory-socket", "", "listen for opt-in local C node telemetry on a private Unix socket; no database or mining")
+	replayListen := flag.String("observatory-listen", "127.0.0.1:3487", "numeric loopback address for offline Observatory playback")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("constella-explorer %s protocol=%d network=%s chain=%s revision=%s\n",
@@ -47,6 +51,26 @@ func main() {
 			log.Fatalf("UI validation: %v", err)
 		}
 		fmt.Println("UI templates and assets validated; no database or node connection made")
+		return
+	}
+	if *replay != "" || *observeSocket != "" {
+		if *reindex != "" {
+			log.Fatal("choose replay or reindex, not both")
+		}
+		if *replay != "" && *observeSocket != "" {
+			log.Fatal("choose historical replay or node telemetry, not both")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var err error
+		if *observeSocket != "" {
+			err = runNodeObservatory(ctx, *observeSocket, *replayListen)
+		} else {
+			err = runObservatoryReplay(ctx, *replay, *replayListen)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	if proto.ShareVersion >= 4 && *reindex == "" {
@@ -119,6 +143,7 @@ func run(parent context.Context) error {
 	defer listener.Close()
 	startup := web.NewStartup()
 	srv := &http.Server{Handler: startup, ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:  func(net.Listener) context.Context { return ctx },
 		WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	defer srv.Close()
 	serveErr := make(chan error, 1)
@@ -147,11 +172,34 @@ func run(parent context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	var hub *observatory.Hub
+	if os.Getenv("EXPLORER_OBSERVATORY") == "1" {
+		hub = observatory.New()
+		ix.Observe(hub)
+		observerDone := make(chan struct{})
+		go func() { defer close(observerDone); hub.Run(ctx, st.ObservatorySnapshot) }()
+		defer func() { cancel(); <-observerDone }()
+		if path := os.Getenv("EXPLORER_OBSERVATORY_SOCKET"); path != "" {
+			receiver, err := hub.ListenTelemetry(path)
+			if err != nil {
+				log.Printf("observatory: node telemetry unavailable: %v", err)
+			} else {
+				telemetryDone := make(chan struct{})
+				go func() {
+					defer close(telemetryDone)
+					if err := receiver.Run(ctx); err != nil && ctx.Err() == nil {
+						log.Printf("observatory: telemetry receiver stopped: %v", err)
+					}
+				}()
+				defer func() { receiver.Close(); <-telemetryDone }()
+			}
+		}
+	}
 	go peer.Run(ctx)
 	indexerDone := make(chan struct{})
 	go func() { defer close(indexerDone); ix.Run(ctx); cancel() }()
 	defer func() { cancel(); <-indexerDone }()
-	startup.Activate(web.NewWithUI(st, ui).Routes())
+	startup.Activate(web.NewWithObservatory(st, ui, hub).Routes())
 	log.Printf("explorer: history loaded; http active, node %s (live health still requires peer/indexer freshness)", peer.Addr)
 	<-ctx.Done()
 	sctx, stop := context.WithTimeout(context.Background(), 5*time.Second)

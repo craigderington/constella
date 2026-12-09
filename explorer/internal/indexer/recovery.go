@@ -129,6 +129,7 @@ func (x *Indexer) restoreCommitted(ctx context.Context) error {
 	}
 	x.accounting, x.ledger = a, a.Ledger()
 	x.dirty = a.Tip().ID != x.chain.Tip.ID
+	x.observeCommit()
 	return nil
 }
 
@@ -170,6 +171,7 @@ func (x *Indexer) flushRecovery(ctx context.Context) error {
 	}
 	x.ledger = x.accounting.Ledger()
 	x.dirty = u.Tip.ID != x.chain.Tip.ID
+	x.observeCommit()
 	return nil
 }
 

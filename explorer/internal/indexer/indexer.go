@@ -15,25 +15,28 @@ import (
 	"time"
 
 	"github.com/craigderington/constella/explorer/internal/consensus"
+	"github.com/craigderington/constella/explorer/internal/observatory"
 	"github.com/craigderington/constella/explorer/internal/p2p"
 	"github.com/craigderington/constella/explorer/internal/proto"
 	"github.com/craigderington/constella/explorer/internal/store"
 )
 
 type Indexer struct {
-	chain         *consensus.Chain
-	store         *store.Store
-	peer          *p2p.Client
-	ledger        *consensus.Ledger
-	accounting    *consensus.Accumulator
-	recoverable   bool
-	rawCursor     func() int64
-	storageCheck  func() error
-	recoveryErr   error
-	dirty         bool
-	pendingShares []*consensus.Node
-	lastReq       time.Time
-	syncCursor    proto.Hash // last validated share received on this connection
+	observatory      *observatory.Hub
+	observerCaughtUp bool
+	chain            *consensus.Chain
+	store            *store.Store
+	peer             *p2p.Client
+	ledger           *consensus.Ledger
+	accounting       *consensus.Accumulator
+	recoverable      bool
+	rawCursor        func() int64
+	storageCheck     func() error
+	recoveryErr      error
+	dirty            bool
+	pendingShares    []*consensus.Node
+	lastReq          time.Time
+	syncCursor       proto.Hash // last validated share received on this connection
 
 	// consensus cross-check: GETACCT replies arrive in request order
 	pending     []proto.Hash
@@ -286,6 +289,7 @@ func (x *Indexer) flush(ctx context.Context) {
 			}
 			x.ledger = x.accounting.Ledger()
 			x.dirty = u.Tip.ID != x.chain.Tip.ID
+			x.observeCommit()
 			return
 		}
 		if !errors.Is(err, consensus.ErrLedgerReorg) {
@@ -319,6 +323,7 @@ func (x *Indexer) flush(ctx context.Context) {
 	}
 	x.accounting, x.ledger = next, next.Ledger()
 	x.dirty = false
+	x.observeCommit()
 }
 
 func (x *Indexer) rebuild(ctx context.Context) error {
@@ -334,6 +339,7 @@ func (x *Indexer) rebuild(ctx context.Context) error {
 	}
 	x.accounting, x.ledger = next, next.Ledger()
 	x.dirty = false
+	x.observeCommit()
 	return nil
 }
 
@@ -445,6 +451,8 @@ func (x *Indexer) Run(ctx context.Context) {
 		case f := <-x.peer.Frames:
 			switch f.Type {
 			case 0:
+				x.observerCaughtUp = false
+				x.observeStatus()
 				x.resetPeer()
 				x.requestChain(true)
 			case proto.MsgHello:
@@ -454,6 +462,9 @@ func (x *Indexer) Run(ctx context.Context) {
 						log.Printf("indexer: history lookup: %v", err)
 					} else if n == nil {
 						x.requestChain(true)
+					} else if n.ID == x.chain.Tip.ID {
+						x.observerCaughtUp = true
+						x.observeStatus()
 					}
 				}
 			case proto.MsgShare:
@@ -469,6 +480,7 @@ func (x *Indexer) Run(ctx context.Context) {
 				}
 			}
 			x.flush(ctx)
+			x.observeStatus()
 			if err := x.store.SetMeta(ctx, map[string]string{"peer": fmt.Sprint(x.peer.Connected())}); err != nil && x.recoverable {
 				x.recoveryErr = err
 				return

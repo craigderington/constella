@@ -1,7 +1,8 @@
 # Constella
 
 **Live network:** recovery testnet 1, chain `743c9132822e62ea`, public P2P port
-7044. Test coins have no monetary value. Mainnet preparation is underway;
+7044. Test coins have no monetary value. Mainnet cutover is queued while we
+implement the [ten-year storage architecture](docs/ten-year-storage.md);
 mainnet is not launched or approved, and Constella has not been independently
 audited. Paid external review is no longer a launch prerequisite.
 
@@ -143,34 +144,58 @@ The Explorer does not need a spending key.
 A small executable does not imply fixed RAM usage. The local recovery candidate
 stores C history/indexes/undo in LMDB and Explorer history/checkpoints in
 PostgreSQL. Ordinary restart restores current accounts and bounded ancestry,
-then handles outstanding work. Current accounts still grow in RAM, and database
-storage/undo grow over time. These changes are unreleased; existing deployments
+then handles outstanding work. Separate
+[authenticated C and SQL development backends](docs/authenticated-sql-integration.md)
+now keep current accounts on disk with bounded application state and matching
+roots. The standard serving backends still retain their account caches, and
+database storage/undo grow over time. These changes are unreleased; existing deployments
 and the frozen v0.1 candidate retain the earlier behavior. PostgreSQL has its own
 resource and storage budget.
 
 At the four-second target, one year adds about **7.9 million canonical shares**,
 before forks. There is no qualified one-year resource budget today. Increasing
-memory limits is temporary. Durable restart is implemented locally; disk-backed
-accounts and long-term workload/storage growth qualification remain open.
+memory limits is temporary. Durable restart and isolated disk-backed accounts
+are implemented locally. Experimental compact snapshots, independently verified
+SQL imports, archive-backed pruning and historical height partitions now have a
+[local lifecycle implementation](docs/storage-lifecycle.md). Network activation
+and long-term workload/storage growth qualification remain open.
 [Capacity work](docs/capacity.md)
 is a **mainnet blocker**, not a solved optimization.
 
+The [Catasterism Observatory integration plan](docs/catasterism-observatory.md)
+now includes a local browser view of verified work and optional C peer telemetry.
+Keep recovery testnet running through one million canonical shares; the plan
+does not activate telemetry, change rewards or schedule mainnet cutover.
+Run `make observatory-preview` for a local historical playback. The normal
+Explorer's optional view requires `EXPLORER_OBSERVATORY=1`.
+
+Run `make observatory-node` for the [live peer sky](docs/observatory-node.md) on
+port 3489. It starts a separate local validation-only recovery-testnet node,
+with mining and thermal sampling disabled, plus a private telemetry receiver.
+Ctrl-C stops both; node history remains for resume. Existing deployments stay
+in place. Peer stars and observed local propagation are now implemented;
+signed remote aggregation remains planned.
+
 ## Testnet and mainnet
 
-The former November 5 mainnet target is deferred. Durable recovery must be
-qualified in the next testnet first; no replacement launch date is set.
+The November 28 mainnet window passed; no revised launch time is set.
+Craig's December 8 direction keeps recovery testnet running through one million
+canonical shares and beyond until he approves cutover. Storage qualification
+and the proposed Observatory proceed locally; no testnet retirement is scheduled.
+The future cutover plan retains sequential reuse of the current Lightsail host
+and mining hardware after testnet retirement.
 
-Testnet will continue after mainnet launch as a separate network for upgrade,
-wallet, interoperability, partition and recovery testing. Keep at least two
-independent testnet miners and validation/monitoring coverage. The operator's
-current allocation reserves ASUS and NixOS for that role; ASUS is presently
-paused and must be deliberately returned and checked. Mainnet gets separate
-miners/identities, data, database, endpoints and operating budgets after approval.
+If cutover resumes, archive testnet state, keys, receipts and configuration, verify
+off-host copies and an isolated restore, then stop its services and automatic
+restart paths. Start mainnet on fresh network-specific storage and identities
+using the approved release. See the [host reuse cutover](docs/mainnet-host-reuse-cutover.md).
+Testnet remains live until its retirement is deliberately executed.
 
 **Testnet coins and histories will not become mainnet funds or history.** No
 running miner is automatically redirected at launch. Freeze mainnet parameters
-and release artifacts only after independent protocol/cryptographic/economic
-review, custody/restore, adversarial networking and capacity gates pass. Dates do
+and release artifacts only after the recorded protocol/economic, custody/restore,
+adversarial networking and capacity checks pass. Paid independent review is not
+a prerequisite; disclose that Constella remains unaudited. Dates do
 not override an unresolved gate. See the [mainnet checklist](docs/mainnet-readiness.md).
 
 ## Releases and contributions

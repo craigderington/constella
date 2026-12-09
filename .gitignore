@@ -73,6 +73,14 @@ evidence-*.json
 /wallet/target-mainnet/
 /constella-recovery-mainnet-v5
 /checkpoint-client-mainnet-v5
+/test_state_tree
+/bench_state_tree
+/test_ledger_disk
+/constella-state-dev
+/constella-state-dev-mainnet
+/disk-ledger-audit-mainnet
+/constella-state-explorer-dev
+/constella-state-explorer-dev-mainnet
 !/deploy/mainnet/
 
 # Local rendered documents and visual QA; source stays in docs/.
@@ -80,3 +88,9 @@ evidence-*.json
 /tmp/
 # Homelab-specific native QA transport; reports and runner stay local.
 /tools/qualify-mainnet-arm64.py
+# Optional local telemetry build and test helper.
+/constella-testnet-recovery-1-observe
+/constella-observatory
+/tests/observe-probe
+/test_observe
+/test_observe_network

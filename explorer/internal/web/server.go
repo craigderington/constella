@@ -14,13 +14,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/craigderington/constella/explorer/internal/observatory"
 	"github.com/craigderington/constella/explorer/internal/store"
 )
 
 type Server struct {
-	st    *store.Store
-	pages map[string]*template.Template
-	ui    *UI
+	observer *observatory.Hub
+	st       *store.Store
+	pages    map[string]*template.Template
+	ui       *UI
 }
 
 func New(st *store.Store) *Server {
@@ -44,6 +46,9 @@ func (s *Server) Routes() http.Handler {
 	m.HandleFunc("GET /records", s.records)
 	m.HandleFunc("GET /search", s.search)
 	m.HandleFunc("GET /api/stats", s.apiStats)
+	m.HandleFunc("GET /observatory", s.observatoryPage)
+	m.HandleFunc("GET /api/observatory/snapshot", s.observatorySnapshot)
+	m.HandleFunc("GET /api/observatory/events", s.observatoryEvents)
 	m.HandleFunc("GET /api/blocks", s.apiBlocks)
 	m.HandleFunc("GET /api/share/{id}", s.apiShare)
 	m.HandleFunc("GET /api/address/{addr}", s.apiAddress)

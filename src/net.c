@@ -2,6 +2,7 @@
 #include "addr.h"
 #include "resolve.h"
 #include "params.h"
+#include "share.h"
 #include "tx.h"
 #include "util.h"
 #include "vendor/monocypher.h"
@@ -58,6 +59,11 @@ enum { P_FREE, P_CONNECTING, P_UP };
 
 typedef struct {
 	int fd, state, seed, inbound, hello;
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    uint64_t obs_queued, obs_written;
+    struct { uint64_t end; uint8_t id[32]; uint32_t height; unsigned flags; } obs_marks[32];
+    unsigned obs_head, obs_count;
+#endif
 	int auth_sent, hs_phase, auth_ready;
 	uint8_t rx[RXCAP];
 	int rxn;
@@ -136,6 +142,21 @@ static int64_t out_next, fallback_at;
 static uint8_t self_ip[16];
 static uint16_t self_port;
 static int trace_discovery;
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+static uint64_t obs_sample_at;
+static void observe_peer(int i, unsigned kind, unsigned flags, uint32_t rtt) {
+    peer_t *p = &P[i];
+    if (p->auth_ready) observe_event(kind, p->born, p->peer_id, NULL, 0,
+        flags | (p->inbound ? OBS_INBOUND : 0), 0, rtt);
+}
+void net_observe_share(int i, unsigned kind, const void *payload, uint16_t len, uint16_t code) {
+    if (!observe_enabled() || i < 0 || i >= MAX_PEERS || !P[i].auth_ready || len < SHARE_SIZE) return;
+    share_t s; uint8_t id[32];
+    share_deser(&s, payload); share_id(id, &s);
+    observe_event(kind, P[i].born, P[i].peer_id, id, s.height,
+        (P[i].inbound ? OBS_INBOUND : 0) | (s.time + 600 < (uint64_t)now_sec() ? OBS_HISTORY : 0), code, OBS_RTT_UNKNOWN);
+}
+#endif
 
 /* Defined with the rest of the outbound machinery below; finish_auth needs
  * them well before that, and the two halves read better kept together. */
@@ -398,6 +419,9 @@ static int promote_inbound(int i) {
 
 static void drop(int i) {
     if (P[i].state == P_FREE) return;
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    observe_peer(i, OBS_PEER_DOWN, 0, OBS_RTT_UNKNOWN);
+#endif
     close(P[i].fd);
 	free(P[i].tx);
 	if (P[i].seed >= 0) { S[P[i].seed].peer = -1; S[P[i].seed].next = now_sec() + 5; }
@@ -425,15 +449,46 @@ static void flush(int i) {
         memmove(p->tx, p->tx + w, p->txn - (size_t)w);
         p->txn -= (size_t)w;
         remaining -= (size_t)w;
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+        if (observe_enabled()) {
+            p->obs_written += (uint64_t)w;
+            while (p->obs_count && p->obs_marks[p->obs_head].end <= p->obs_written) {
+                unsigned at = p->obs_head;
+                observe_event(OBS_WRITTEN, p->born, p->peer_id, p->obs_marks[at].id,
+                    p->obs_marks[at].height, p->obs_marks[at].flags, 0, OBS_RTT_UNKNOWN);
+                p->obs_head = (at + 1) % 32; p->obs_count--;
+            }
+        }
+#endif
     }
 }
 
 void net_send(int i, uint8_t type, const void *pay, uint16_t len) {
     if (i < 0 || i >= MAX_PEERS || P[i].state != P_UP) return;
     peer_t *p = &P[i];
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    size_t before = p->txn;
+#endif
     int r = p->auth_ready ? append_encrypted(p, type, pay, len) :
             append_plain(p, type, pay, len);
     if (r) { drop(i); return; }
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    if (observe_enabled() && p->auth_ready) {
+        p->obs_queued += p->txn - before;
+        if (type == MSG_SHARE && len >= SHARE_SIZE) {
+            if (p->obs_count < 32) {
+                unsigned at = (p->obs_head + p->obs_count++) % 32;
+                share_t s; share_deser(&s, pay);
+                share_id(p->obs_marks[at].id, &s);
+                p->obs_marks[at].height = s.height;
+                p->obs_marks[at].flags = (p->inbound ? OBS_INBOUND : 0) |
+                    (s.time + 600 < (uint64_t)now_sec() ? OBS_HISTORY : 0);
+                p->obs_marks[at].end = p->obs_queued;
+            } else observe_lost();
+            net_observe_share(i, OBS_QUEUED, pay, len, 0);
+        }
+    }
+#endif
     /* Application output is drained once per peer turn, never recursively
      * inside a GETCHAIN response or a broadcast callback. */
 }
@@ -623,6 +678,10 @@ static int finish_auth(int i, uint8_t type, const uint8_t *payload, uint16_t len
     p->hs_phase = 2;
     p->auth_ready = 1;
     if (encrypt_pending(p)) return -1;
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    p->obs_queued = p->txn; p->obs_written = 0;
+    observe_peer(i, OBS_PEER_UP, 0, OBS_RTT_UNKNOWN);
+#endif
     /* Ruling AI: this is the completed handshake addr_good is defined
      * against. Without it the `tried` table stays empty forever, and
      * addr_select's "mostly from tried, occasionally from new" degenerates
@@ -880,6 +939,22 @@ static void fill_outbound(void) {
 }
 
 void net_tick(void) {
+    observe_tick();
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    if (observe_enabled() && now_ns() >= obs_sample_at) {
+        obs_sample_at = now_ns() + 5000000000ULL;
+        for (int i = 0; i < MAX_PEERS; i++) if (P[i].state == P_UP && P[i].auth_ready) {
+            uint32_t rtt = OBS_RTT_UNKNOWN;
+#ifdef __linux__
+            struct tcp_info info = {0};
+            socklen_t size = sizeof info;
+            if (!getsockopt(P[i].fd, IPPROTO_TCP, TCP_INFO, &info, &size) &&
+                size >= offsetof(struct tcp_info, tcpi_rtt) + sizeof info.tcpi_rtt) rtt = info.tcpi_rtt;
+#endif
+            observe_peer(i, OBS_PEER_UP, OBS_SAMPLE, rtt);
+        }
+    }
+#endif
     int64_t t = now_sec();
 	for (int i = 0; i < MAX_PEERS; i++) {
 		if (P[i].state == P_CONNECTING && t - P[i].up_at > CONNECT_TIMEOUT) { drop(i); continue; }
@@ -974,6 +1049,10 @@ int net_init(uint16_t port, const char *csv, const wallet_t *id,
 		close(lfd); lfd = -1; return -1;
 	}
     nonblock(lfd);
+    observe_start(node_id.pk);
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+    obs_sample_at = 0;
+#endif
     if (csv && *csv) {
         /* CONSTELLA_PEERS is a manual override (design doc): an operator's
          * explicit choice for a private network or a test replaces the
@@ -1318,6 +1397,7 @@ void net_stop(void) {
     dns_seed = -1; dns_turn = 0;
     memset(&S[MAX_SEEDS], 0, sizeof S[MAX_SEEDS]);
     for (int i = 0; i < MAX_PEERS; i++) drop(i);
+    observe_stop();
     if (lfd >= 0) close(lfd);
     lfd = -1; nseeds = 0; n_inbound = 0;
     out_next = 0;

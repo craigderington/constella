@@ -56,8 +56,16 @@ jobs:
         run: make release-check
       - name: C, v5 Go, SQL, checkpoint and release safety tests
         run: make release-test
+      - name: Experimental authenticated state storage
+        run: make state-tree-test disk-ledger-test
+      - name: Experimental authenticated SQL accounting
+        run: make state-sql-test
+      - name: Experimental snapshot, archive and partition lifecycle
+        run: make state-lifecycle-test
       - name: Six-profile protocol and crypto interoperability
         run: make protocol-test
+      - name: Optional C observation and isolated peer mesh
+        run: make observatory-test observatory-node-size
       - name: Wallet and authenticated recovery tests
         run: make wallet-test WALLET_TARGET="$WALLET_TARGET" WALLET_LINKER=musl-gcc
       - name: Disposable Docker mining helper
@@ -107,6 +115,15 @@ jobs:
           CFLAGS="-std=c11 -O1 -g -Wall -Wextra -D_GNU_SOURCE -pthread
           -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
           LDFLAGS="-pthread -fsanitize=address,undefined -lm" test recovery-test
+      - name: Experimental state storage fault checks
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: >-
+          make CC=clang
+          CFLAGS="-std=c11 -O1 -g -Wall -Wextra -D_GNU_SOURCE -pthread
+          -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          LDFLAGS="-pthread -fsanitize=address,undefined -lm" state-tree-c-test disk-ledger-test
 
   security:
     runs-on: ubuntu-24.04

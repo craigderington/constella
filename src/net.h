@@ -3,6 +3,7 @@
 #define NET_H
 #include "addr.h"
 #include "wallet.h"
+#include "observe.h"
 #include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -127,6 +128,13 @@ void net_send(int peer, uint8_t type, const void *p, uint16_t len);
 void net_broadcast(int except, uint8_t type, const void *p, uint16_t len);
 void net_tick(void);
 int  net_peers(void);
+#if defined(CONSTELLA_OBSERVE) && CONSTELLA_OBSERVE
+void net_observe_share(int peer, unsigned kind, const void *payload, uint16_t len, uint16_t code);
+#else
+static inline void net_observe_share(int p, unsigned k, const void *b, uint16_t n, uint16_t c) {
+    (void)p; (void)k; (void)b; (void)n; (void)c;
+}
+#endif
 void net_stop(void);   /* close the listener and drop every peer */
 
 /* Short-lived request/response client (the wallet). It runs the same handshake
