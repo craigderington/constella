@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS shares (
     on_main    BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX IF NOT EXISTS shares_main_height ON shares (height DESC) WHERE on_main;
+-- Bound recent-activity counts to the requested time range as history grows.
+CREATE INDEX IF NOT EXISTS shares_main_time ON shares (time) WHERE on_main;
 CREATE INDEX IF NOT EXISTS shares_blocks ON shares (height DESC) WHERE on_main AND is_block;
 CREATE INDEX IF NOT EXISTS shares_miner ON shares (miner, height DESC);
 CREATE INDEX IF NOT EXISTS shares_seq ON shares (seq);
