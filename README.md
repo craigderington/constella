@@ -166,6 +166,10 @@ The [Catasterism Observatory integration plan](docs/catasterism-observatory.md)
 now includes a local browser view of verified work and optional C peer telemetry.
 Keep recovery testnet running through one million canonical shares; the plan
 does not activate telemetry, change rewards or schedule mainnet cutover.
+The [two-phase recovery-testnet runbook](deploy/testnet-recovery-1/observatory/README.md)
+covers the Explorer-only Discoveries canary, optional peer telemetry, verification
+and independent rollback. The original deployment profile stays unchanged.
+
 Run `make observatory-preview` for a local historical playback. The normal
 Explorer's optional view requires `EXPLORER_OBSERVATORY=1`.
 

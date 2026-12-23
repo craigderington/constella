@@ -136,7 +136,7 @@ func compileUI(files map[string][]byte, id string) (*uiBundle, error) {
 		for _, value := range values {
 			for _, fragment := range []string{"layout", "refresh"} {
 				if err := bundle.pages[name].ExecuteTemplate(io.Discard, fragment,
-					page{"Validation", &store.Stats{Meta: map[string]string{"check": "ok", "check_height": "1"}}, value}); err != nil {
+					page{"Validation", &store.Stats{Meta: map[string]string{"check": "ok", "check_height": "1"}}, value, true}); err != nil {
 					return nil, fmt.Errorf("UI render %s/%s: %w", name, fragment, err)
 				}
 			}

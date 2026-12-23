@@ -96,6 +96,10 @@ func TestUnixCredentialsSocketLifecycleAndDescriptorSafety(t *testing.T) {
 	if err := os.Mkdir(bad, 0755); err != nil {
 		t.Fatal(err)
 	}
+	// Make this fixture nonprivate even when the build uses umask 077.
+	if err := os.Chmod(bad, 0755); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.ListenTelemetry(filepath.Join(bad, "o.sock")); err == nil {
 		t.Fatal("nonprivate receiver directory accepted")
 	}

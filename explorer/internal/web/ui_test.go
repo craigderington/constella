@@ -65,7 +65,7 @@ func TestUIReloadRollbackAndVersionedAssets(t *testing.T) {
 		t.Fatal("UI content change did not change asset URLs")
 	}
 	var pageHTML bytes.Buffer
-	if err := second.pages["missing"].ExecuteTemplate(&pageHTML, "layout", page{"T", &store.Stats{}, "missing"}); err != nil {
+	if err := second.pages["missing"].ExecuteTemplate(&pageHTML, "layout", page{"T", &store.Stats{}, "missing", false}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"second-release", "/assets/" + second.id + "/explorer.css", "/assets/" + second.id + "/explorer.js"} {
@@ -158,7 +158,7 @@ func TestUIConcurrentReadersDuringAtomicSwitch(t *testing.T) {
 			for range 20 {
 				b := ui.snapshot()
 				var out bytes.Buffer
-				if err := b.pages["missing"].ExecuteTemplate(&out, "layout", page{"T", &store.Stats{}, "missing"}); err != nil {
+				if err := b.pages["missing"].ExecuteTemplate(&out, "layout", page{"T", &store.Stats{}, "missing", false}); err != nil {
 					t.Error(err)
 				}
 				if !strings.Contains(out.String(), "/assets/"+b.id+"/explorer.css") {

@@ -213,20 +213,30 @@
   canvas.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();angle+=e.key==='ArrowLeft'?-.15:e.key==='ArrowRight'?.15:0;tilt=Math.max(-1,Math.min(1,tilt+(e.key==='ArrowUp'?-.1:e.key==='ArrowDown'?.1:0)));requestDraw();});
   reduced.addEventListener('change',()=>{paused=reduced.matches;motion();requestDraw();});
   new ResizeObserver(requestDraw).observe(canvas);document.addEventListener('visibilitychange',()=>{lastFrame=0;requestDraw();});
-  addEventListener('pagehide',()=>stream?.close());
+  let retry, hidden = false;
+  function reconnect() {
+    clearTimeout(retry);
+    if (!hidden) retry = setTimeout(connect, 15000 + Math.random() * 3000);
+  }
+  addEventListener('pagehide',()=>{hidden=true;clearTimeout(retry);stream?.close();});
+  addEventListener('pageshow',e=>{if(e.persisted){hidden=false;connect();}});
   setInterval(updateStatus,1000); motion(); requestDraw();
   async function connect() {
     try {
       const response=await fetch('/api/observatory/snapshot',{cache:'no-store'});
       if(!response.ok)throw Error('Observer unavailable');
-      const initial=await response.json(); render(initial);
+      const initial=await response.json(); if(hidden)return; stream?.close(); render(initial);
       stream=new EventSource(`/api/observatory/events?after=${encodeURIComponent(initial.cursor)}`);
       stream.onopen=()=>{streamConnected=true;receivedAt=Date.now();updateStatus();};
-      stream.onerror=()=>{streamConnected=false;updateStatus();};
+      stream.onerror=()=>{
+        streamConnected=false; updateStatus();
+        // HTTP 503 at the subscriber limit can permanently close EventSource.
+        if (stream.readyState===EventSource.CLOSED) reconnect();
+      };
       for(const kind of ['reset','canonical','reorg','status','unavailable','heartbeat','telemetry']) stream.addEventListener(kind,e=>{
         try {const event=JSON.parse(e.data);streamConnected=true;render(event.state, ['heartbeat','status'].includes(kind)?null:event);}catch {streamConnected=false;updateStatus();}
       });
-    } catch { text(el('status'),'Observer unavailable · retrying');root.dataset.state='stale';setTimeout(connect,5000); }
+    } catch { text(el('status'),'Observer unavailable · retrying');root.dataset.state='stale';reconnect(); }
   }
   connect();
 })();

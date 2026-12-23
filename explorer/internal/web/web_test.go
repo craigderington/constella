@@ -32,7 +32,7 @@ func TestTemplatesRender(t *testing.T) {
 	for name, data := range cases {
 		for _, d := range []any{data, emptyOf(name)} {
 			var buf bytes.Buffer
-			if err := s.pages[name].ExecuteTemplate(&buf, "layout", page{"T", st, d}); err != nil {
+			if err := s.pages[name].ExecuteTemplate(&buf, "layout", page{"T", st, d, false}); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 			if !strings.Contains(buf.String(), "</html>") {
@@ -69,7 +69,7 @@ func TestRefreshIncludesLedgerAndPeerStatus(t *testing.T) {
 		{"mismatch", map[string]string{"check": "balance mismatch", "peer": "false"}, `class="pulse bad">Ledger differs from node: balance mismatch`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := page{"Overview", &store.Stats{Meta: tc.meta}, &overviewData{}}
+			p := page{"Overview", &store.Stats{Meta: tc.meta}, &overviewData{}, false}
 			for _, tmpl := range []string{"layout", "refresh"} {
 				var buf bytes.Buffer
 				if err := s.pages["overview"].ExecuteTemplate(&buf, tmpl, p); err != nil {
@@ -124,7 +124,7 @@ func TestNetworkBandUsesProtoDirectly(t *testing.T) {
 	render := func(meta map[string]string) string {
 		st := &store.Stats{Meta: meta}
 		var buf bytes.Buffer
-		if err := s.pages["overview"].ExecuteTemplate(&buf, "layout", page{"T", st, &overviewData{}}); err != nil {
+		if err := s.pages["overview"].ExecuteTemplate(&buf, "layout", page{"T", st, &overviewData{}, false}); err != nil {
 			t.Fatalf("render: %v", err)
 		}
 		return buf.String()

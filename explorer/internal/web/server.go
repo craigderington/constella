@@ -117,9 +117,10 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 type page struct {
-	Title string
-	Stats *store.Stats
-	Data  any
+	Title       string
+	Stats       *store.Stats
+	Data        any
+	Observatory bool
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, title string, data any, code int) {
@@ -137,7 +138,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name, title stri
 		tmpl = "refresh"
 	}
 	bundle := s.ui.snapshot()
-	if err := bundle.pages[name].ExecuteTemplate(&buf, tmpl, page{title, st, data}); err != nil {
+	if err := bundle.pages[name].ExecuteTemplate(&buf, tmpl, page{title, st, data, s.observer != nil}); err != nil {
 		log.Printf("web: %s: %v", name, err)
 		http.Error(w, "render error", http.StatusInternalServerError)
 		return

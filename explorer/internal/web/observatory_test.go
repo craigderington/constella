@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/craigderington/constella/explorer/internal/observatory"
+	"github.com/craigderington/constella/explorer/internal/store"
 )
 
 func observerServer(t *testing.T) (*observatory.Hub, *httptest.Server) {
@@ -94,6 +95,28 @@ func TestObservatoryResumeAndExpiredCursor(t *testing.T) {
 		}
 		if cursor != old && (e.Kind != "reset" || !e.Replay || e.State.Tip != "tip-b") {
 			t.Fatal("unknown cursor did not reset")
+		}
+	}
+}
+
+func TestObservatoryOptInNavigation(t *testing.T) {
+	s := New(nil)
+	for _, enabled := range []bool{false, true} {
+		var html strings.Builder
+		if err := s.pages["missing"].ExecuteTemplate(&html, "layout", page{
+			Title: "Missing", Stats: &store.Stats{}, Data: "missing", Observatory: enabled,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(html.String(), `href="/observatory"`) != enabled {
+			t.Fatalf("unexpected Observatory navigation with enabled=%v", enabled)
+		}
+	}
+	for _, path := range []string{"/observatory", "/api/observatory/snapshot", "/api/observatory/events"} {
+		w := httptest.NewRecorder()
+		s.Routes().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("disabled %s returned %d", path, w.Code)
 		}
 	}
 }

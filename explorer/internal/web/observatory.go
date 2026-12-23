@@ -28,7 +28,7 @@ func (s *Server) observatoryPage(w http.ResponseWriter, r *http.Request) {
 	b := s.ui.snapshot()
 	var body bytes.Buffer
 	if err := b.pages["observatory"].ExecuteTemplate(&body, "layout",
-		page{"Observatory", &store.Stats{Meta: map[string]string{}}, nil}); err != nil {
+		page{"Observatory", &store.Stats{Meta: map[string]string{}}, nil, true}); err != nil {
 		http.Error(w, "Observatory render failed", http.StatusInternalServerError)
 		return
 	}
