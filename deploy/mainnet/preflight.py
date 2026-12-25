@@ -53,6 +53,16 @@ def validate(containers):
     if containers[2]['HostConfig']['PortBindings']:
         raise ValueError('Postgres has published host ports')
 
+def node_version(node):
+    # November recovery image and December Observatory overlay respectively.
+    path = node.get('Path')
+    if path not in ('/constella', '/node'):
+        raise ValueError('Unknown recovery node executable')
+    version = run(DOCKER + ['exec', node['Id'], path, '--version']).strip()
+    if not version.endswith(' protocol=5 network=testnet chain=743c9132822e62ea'):
+        raise ValueError('Unexpected testnet network identity')
+    return version
+
 def collect():
     report = {'format': 1, 'started_at': dt.datetime.now(dt.timezone.utc).isoformat(),
               'service_mutations': False, 'cutover_authorized': False,
@@ -73,9 +83,7 @@ def collect():
         report['running_containers'] = [json.loads(line) for line in
             run(DOCKER+['ps', '--no-trunc', '--format',
                         '{"id":"{{.ID}}","name":"{{.Names}}","image":"{{.Image}}","status":"{{.Status}}"}']).splitlines()]
-        report['testnet_node_version'] = run(DOCKER+['exec', NAMES[0], '/constella', '--version']).strip()
-        if '743c9132822e62ea' not in report['testnet_node_version']:
-            raise ValueError('Unexpected testnet network identity')
+        report['testnet_node_version'] = node_version(containers[0])
         sql = "SELECT pg_database_size(current_database());"
         report['database_bytes'] = int(run(DOCKER+['exec', NAMES[2], 'psql', '-X',
             '-v', 'ON_ERROR_STOP=1', '-U', 'constella', '-d', 'explorer_recovery_1', '-Atc', sql]).strip())
@@ -87,6 +95,11 @@ def collect():
         report['related_timers'] = [s for s in p.stdout.splitlines()
                                     if any(w in s.lower() for w in ['constella', 'catasterism'])]
         report['warnings'] = []
+        timer = subprocess.run(['systemctl', 'is-active', 'constella-recovery-storage.timer'],
+                               capture_output=True, text=True, timeout=15)
+        report['storage_timer_active'] = timer.returncode == 0 and timer.stdout.strip() == 'active'
+        if not report['storage_timer_active']:
+            report['warnings'].append('Recovery storage timer unconfirmed. Verify disk monitoring and delivered alerts.')
         if space.free < 20*1024**3:
             report['warnings'].append('Less than20GiB free; resolve retained-archive/mainnet/WAL/restore headroom before cutover')
         if any(c['RestartCount'] for c in containers):

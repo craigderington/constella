@@ -14,12 +14,14 @@ miner = importlib.util.module_from_spec(spec); spec.loader.exec_module(miner)
 
 class Gates(unittest.TestCase):
     def checkpoint(self, height=42):
-        now = dt.datetime.now(dt.timezone.utc)
         network = json.loads((ROOT / 'release/mainnet-candidate.json').read_text())
+        now = dt.datetime.fromtimestamp(network['genesis_time'], dt.timezone.utc)
         tip = 'ab' * 32 if height else network['genesis_id']
         public = {'meta': {'network': 'mainnet', 'chain_id': network['chain_id'], 'tip': tip, 'height': str(height),
                           'peer': 'true', 'check': 'ok', 'check_count': '1' if height else '0',
                           'check_total': '1' if height else '0', 'updated_at': now.isoformat(), 'check_at': now.isoformat()}}
+        if not height:
+            public['meta'].update(check_height='0', escrow='0', txs='0', sci_paid='0', sci_claims='0', blocks='0')
         local = {'chain_id': network['chain_id'], 'tip': tip, 'height': height,
                  'accounts': {'aa'*32: {'amount':'0','nonce':'0','next':'0'}}}
         return public, local, network, now
@@ -44,6 +46,42 @@ class Gates(unittest.TestCase):
         self.assertTrue(miner.checkpoint_ok(*args, genesis=True))
         args[1]['accounts']['aa'*32]['amount'] = '1'
         self.assertFalse(miner.checkpoint_ok(*args, genesis=True))
+
+    def test_genesis_time_boundary_and_fail_closed(self):
+        start = dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)
+        for delta in (-1, 0, 1):
+            public, local, network, _ = self.checkpoint(0)
+            now = start + dt.timedelta(seconds=delta)
+            network['genesis_time'] = int(start.timestamp())
+            public['meta'].update(updated_at=now.isoformat(), check_at=now.isoformat())
+            self.assertEqual(miner.checkpoint_ok(public, local, network, now, genesis=True), delta >= 0)
+        for invalid in (None, -1, 0, True, '1798761600', 1798761600.0):
+            self.assertFalse(miner.genesis_reached({'genesis_time': invalid}, start))
+        self.assertFalse(miner.genesis_reached({}, start))
+
+    def test_genesis_requires_real_probe_and_empty_ledger(self):
+        self.assertFalse(miner.checkpoint_ok(*self.checkpoint(1), genesis=True))
+        for key in ('check_height', 'check_count', 'check_total', 'blocks', 'txs', 'escrow', 'sci_claims', 'sci_paid'):
+            args = self.checkpoint(0)
+            args[0]['meta'][key] = '1'
+            self.assertFalse(miner.checkpoint_ok(*args, genesis=True), key)
+        args = self.checkpoint(0)
+        args[1]['accounts'] = {}
+        self.assertFalse(miner.checkpoint_ok(*args, genesis=True))
+
+    def test_hold_and_future_genesis_refuse_before_docker(self):
+        network = json.loads((ROOT / 'release/mainnet-candidate.json').read_text())
+        network.update(mainnet_approved=True, network_frozen=True, genesis_time=4102444800)
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / 'synthetic.json'
+            for hold, start, message in [('queued', 4102444800, 'launch hold'),
+                                         ('', 4102444800, 'genesis time'), ('', 1, 'wrong genesis')]:
+                manifest.write_text(json.dumps(dict(network, launch_hold=hold, genesis_time=start)))
+                result = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',
+                    '--env-file','/nonexistent/never-read.env', '--manifest',str(manifest),
+                    '--expected-image','sha256:'+'a'*64], capture_output=True,text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_current_candidate_refuses_release_before_docker(self):
         result = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',

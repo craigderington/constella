@@ -21,12 +21,24 @@ import (
 	"github.com/craigderington/constella/explorer/internal/store"
 )
 
+const accountCheckTimeout = 10 * time.Second
+
+type nodePeer interface {
+	Incoming() <-chan p2p.Frame
+	Connected() bool
+	ConnectionID() uint64
+	Send(byte, []byte) error
+	SendAccounts(uint64, []proto.Hash, time.Time) error
+	Disconnect(uint64)
+}
+
 type Indexer struct {
 	observatory      *observatory.Hub
 	observerCaughtUp bool
 	chain            *consensus.Chain
 	store            *store.Store
-	peer             *p2p.Client
+	peer             nodePeer
+	connection       uint64 // Last connection marker consumed from the frame queue.
 	ledger           *consensus.Ledger
 	accounting       *consensus.Accumulator
 	recoverable      bool
@@ -39,14 +51,17 @@ type Indexer struct {
 	syncCursor       proto.Hash // last validated share received on this connection
 
 	// consensus cross-check: GETACCT replies arrive in request order
-	pending     []proto.Hash
-	checkH      uint32
-	checkOK     int
-	checkBad    []string
-	checkAll    int
-	checkPos    int
-	checkSample bool
-	checkTip    proto.Hash
+	pending       []proto.Hash
+	checkDeadline time.Time
+	checkTimeout  <-chan time.Time
+	checkH        uint32
+	checkOK       int
+	checkBad      []string
+	checkAll      int
+	checkPos      int
+	checkNext     int
+	checkSample   bool
+	checkTip      proto.Hash
 }
 
 func New(s *store.Store, peer *p2p.Client) *Indexer {
@@ -182,8 +197,25 @@ func (x *Indexer) locator() ([][32]byte, error) {
 }
 
 func (x *Indexer) resetPeer() {
-	x.pending = nil
+	x.clearCheck()
 	x.syncCursor = proto.Hash{}
+}
+
+func (x *Indexer) clearCheck() {
+	x.pending = nil
+	x.checkTimeout = nil
+	x.checkDeadline = time.Time{}
+}
+
+// Account responses carry no request ID. After a partial write or a missed
+// reply the only safe retry is on a new stream, even if shares still arrive.
+func (x *Indexer) abortCheck(reason string) {
+	log.Printf("indexer: ledger check aborted (%s, %d replies outstanding); reconnecting", reason, len(x.pending))
+	x.peer.Disconnect(x.connection)
+	x.connection = 0
+	x.observerCaughtUp = false
+	x.resetPeer()
+	x.observeStatus()
 }
 
 func (x *Indexer) requestChain(force bool) {
@@ -376,7 +408,7 @@ func accountCheckBatch(addrs []proto.Hash, pos, limit int) ([]proto.Hash, int) {
 // bound it checks every account; above it, successive checks eventually cover
 // the whole sorted ledger instead of checking the same first 64 forever.
 func (x *Indexer) startCheck() {
-	if x.dirty || x.ledger == nil || len(x.pending) > 0 || !x.peer.Connected() {
+	if x.dirty || x.ledger == nil || len(x.pending) > 0 || x.connection == 0 || x.connection != x.peer.ConnectionID() {
 		return
 	}
 	addrs := make([]proto.Hash, 0, len(x.ledger.Accounts))
@@ -386,23 +418,97 @@ func (x *Indexer) startCheck() {
 	slices.SortFunc(addrs, func(a, b proto.Hash) int { return bytes.Compare(a[:], b[:]) })
 	x.checkAll = len(addrs)
 	x.checkSample = len(addrs) > 64
-	addrs, x.checkPos = accountCheckBatch(addrs, x.checkPos, 64)
+	addrs, x.checkNext = accountCheckBatch(addrs, x.checkPos, 64)
 	x.checkH, x.checkOK, x.checkBad = x.chain.Tip.Height, 0, nil
 	x.checkTip = x.chain.Tip.ID
-	for _, a := range addrs {
-		x.pending = append(x.pending, a)
-		x.peer.Send(proto.MsgGetAcct, a[:])
+	// At genesis there are no account keys to iterate. Ask the connected
+	// node for one absent key, without counting it as a ledger account.
+	if x.checkH == 0 {
+		if !x.genesisReady() {
+			return
+		}
+		addrs = []proto.Hash{{}}
 	}
+	if len(addrs) == 0 {
+		return
+	}
+	x.checkDeadline = time.Now().Add(accountCheckTimeout)
+	if err := x.peer.SendAccounts(x.connection, addrs, x.checkDeadline); err != nil {
+		x.abortCheck("send failed: " + err.Error())
+		return
+	}
+	x.pending = addrs
+	x.checkTimeout = time.After(time.Until(x.checkDeadline))
+}
+
+func (x *Indexer) genesisReady() bool {
+	l := x.ledger
+	return x.observerCaughtUp && !x.dirty && x.chain.Tip.Height == 0 &&
+		x.chain.Tip.ID == x.chain.Genesis.ID && x.checkTip == x.chain.Genesis.ID &&
+		l != nil && len(l.Accounts) == 0 && l.Escrow == 0 && l.Blocks == 0 &&
+		l.Txs == 0 && l.SciPaid == 0 && l.SciClaims == 0
+}
+
+func (x *Indexer) invalidateGenesis(ctx context.Context) error {
+	x.observerCaughtUp = false
+	// Drain an in-flight genesis probe (or let it time out) before reuse.
+	x.checkTip = proto.Hash{}
+	x.observeStatus()
+	return x.store.SetMeta(ctx, map[string]string{"check": "pending", "check_at": "", "peer": "false"})
+}
+
+func genesisCheck(p []byte, now time.Time) map[string]string {
+	stamp := now.UTC().Format(time.RFC3339)
+	meta := map[string]string{"check": "pending", "check_at": stamp,
+		"check_height": "0", "check_count": "0", "check_total": "0"}
+	if len(p) != 28 || binary.LittleEndian.Uint32(p[24:]) != 0 {
+		return meta
+	}
+	// The wire reply contains balance, nonce, pending nonce and height.
+	if [28]byte(p) != [28]byte{} {
+		meta["check"] = "mismatch: nonzero genesis account"
+		return meta
+	}
+	meta["check"], meta["updated_at"] = "ok", stamp
+	return meta
+}
+
+func (x *Indexer) accountFrame(ctx context.Context, f p2p.Frame) {
+	if len(x.pending) == 0 || f.Connection != x.connection || f.Connection != x.peer.ConnectionID() {
+		return
+	}
+	// A timer and a late frame can both be ready in the same select.
+	if !time.Now().Before(x.checkDeadline) {
+		x.abortCheck("timeout")
+		return
+	}
+	if len(f.Payload) != 28 {
+		x.abortCheck("malformed reply")
+		return
+	}
+	x.onAcct(ctx, f.Payload)
 }
 
 func (x *Indexer) onAcct(ctx context.Context, p []byte) {
-	if len(x.pending) == 0 || len(p) != 28 {
-		return
-	}
 	a := x.pending[0]
 	x.pending = x.pending[1:]
+	if len(x.pending) == 0 {
+		x.clearCheck()
+	}
 	amt, nonce := binary.LittleEndian.Uint64(p), binary.LittleEndian.Uint64(p[8:])
 	h := binary.LittleEndian.Uint32(p[24:])
+	if x.checkAll == 0 && x.checkH == 0 {
+		if !x.genesisReady() || !x.peer.Connected() {
+			return
+		}
+		// Refresh the idle genesis only after an actual height-zero reply.
+		// No ordinary account batch or pending/replayed state can do this.
+		if err := x.store.SetMeta(ctx, genesisCheck(p, time.Now())); err != nil {
+			x.recoveryErr = err
+			log.Printf("indexer: genesis check: %v", err)
+		}
+		return
+	}
 	if x.dirty || h != x.checkH || x.chain.Tip.Height != x.checkH || x.chain.Tip.ID != x.checkTip {
 		x.checkH = 0 // chain moved during the check; result is inconclusive
 	} else if acc := x.ledger.Accounts[a]; acc != nil && acc.Balance == amt && acc.Nonce == nonce {
@@ -427,13 +533,18 @@ func (x *Indexer) onAcct(ctx context.Context, p []byte) {
 	if status == "inconclusive" {
 		return // keep the last conclusive result
 	}
-	x.store.SetMeta(ctx, map[string]string{
+	if err := x.store.SetMeta(ctx, map[string]string{
 		"check":        status,
 		"check_height": fmt.Sprint(x.checkH),
 		"check_count":  fmt.Sprint(x.checkOK + len(x.checkBad)),
 		"check_total":  fmt.Sprint(x.checkAll),
 		"check_at":     time.Now().UTC().Format(time.RFC3339),
-	})
+	}); err != nil {
+		log.Printf("indexer: cannot publish ledger check: %v", err)
+		return
+	}
+	// Failed or inconclusive batches must not skip a page of accounts.
+	x.checkPos = x.checkNext
 }
 
 func (x *Indexer) Run(ctx context.Context) {
@@ -448,14 +559,32 @@ func (x *Indexer) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case f := <-x.peer.Frames:
+		case <-x.checkTimeout:
+			x.abortCheck("timeout")
+		case f := <-x.peer.Incoming():
 			switch f.Type {
 			case 0:
+				x.connection = f.Connection
 				x.observerCaughtUp = false
 				x.observeStatus()
 				x.resetPeer()
+				if x.chain.Tip.Height == 0 {
+					if err := x.invalidateGenesis(ctx); err != nil {
+						x.recoveryErr = err
+						return
+					}
+				}
 				x.requestChain(true)
 			case proto.MsgHello:
+				if f.Connection != x.connection || x.connection != x.peer.ConnectionID() {
+					continue
+				}
+				if x.chain.Tip.Height == 0 && x.observerCaughtUp && !bytes.Equal(f.Payload, x.chain.Genesis.ID[:]) {
+					if err := x.invalidateGenesis(ctx); err != nil {
+						x.recoveryErr = err
+						return
+					}
+				}
 				if len(f.Payload) == 32 {
 					n, err := x.chain.Lookup(proto.Hash(f.Payload))
 					if err != nil {
@@ -470,7 +599,7 @@ func (x *Indexer) Run(ctx context.Context) {
 			case proto.MsgShare:
 				x.onShare(ctx, f.Payload)
 			case proto.MsgAcct:
-				x.onAcct(ctx, f.Payload)
+				x.accountFrame(ctx, f)
 			}
 		case <-flush.C:
 			if x.recoverable {

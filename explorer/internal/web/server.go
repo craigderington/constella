@@ -103,8 +103,30 @@ func indexerLive(meta map[string]string) bool {
 	return time.Since(t) < indexerStaleAfter
 }
 
+// The tip can keep advancing while account checks are stuck. Age the last
+// successful result on read, preserving its height, coverage and timestamp.
+// Never downgrade evidence of an actual mismatch to an availability warning.
+func ageLedgerCheck(meta map[string]string, now time.Time) {
+	if meta["check"] != "ok" && meta["check"] != "sample" {
+		return
+	}
+	at, err := time.Parse(time.RFC3339, meta["check_at"])
+	age := now.Sub(at)
+	if err != nil || age < -5*time.Second || age >= 2*time.Minute {
+		meta["check"] = "stale"
+	}
+}
+
+func (s *Server) stats(ctx context.Context) (*store.Stats, error) {
+	st, err := s.st.Stats(ctx)
+	if err == nil {
+		ageLedgerCheck(st.Meta, time.Now())
+	}
+	return st, err
+}
+
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	st, err := s.st.Stats(r.Context())
+	st, err := s.stats(r.Context())
 	if err != nil {
 		http.Error(w, "database unavailable\n", http.StatusServiceUnavailable)
 		return
@@ -124,7 +146,7 @@ type page struct {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, title string, data any, code int) {
-	st, err := s.st.Stats(r.Context())
+	st, err := s.stats(r.Context())
 	if err != nil {
 		http.Error(w, "database unavailable: "+err.Error(), http.StatusServiceUnavailable)
 		return
@@ -188,7 +210,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantsText(r) {
-		st, err := s.st.Stats(r.Context())
+		st, err := s.stats(r.Context())
 		writeOverviewText(w, st, err, d)
 		return
 	}
@@ -342,7 +364,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (s *Server) apiStats(w http.ResponseWriter, r *http.Request) {
-	st, err := s.st.Stats(r.Context())
+	st, err := s.stats(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

@@ -20,18 +20,20 @@ import (
 )
 
 type Frame struct {
-	Type    byte
-	Payload []byte
+	Type       byte
+	Payload    []byte
+	Connection uint64 // Local only. Zero is never a live connection.
 }
 
 type Client struct {
-	Addr    string
-	Frames  chan Frame // Type 0 = (re)connected
-	mu      sync.Mutex
-	conn    net.Conn
-	sess    *session
-	id      *identity
-	initErr error
+	Addr       string
+	Frames     chan Frame // Type 0 = (re)connected
+	mu         sync.Mutex
+	conn       net.Conn
+	connection uint64
+	sess       *session
+	id         *identity
+	initErr    error
 	// AddrBook is the explorer's mirror of the node's address gossip
 	// (Ruling AG): shared across reconnects, unlike the per-connection
 	// "answered" latch in gossipHandler below.
@@ -80,9 +82,45 @@ func New(addr string) *Client {
 }
 
 func (c *Client) Connected() bool {
+	return c.ConnectionID() != 0
+}
+
+func (c *Client) Incoming() <-chan Frame { return c.Frames }
+
+func (c *Client) ConnectionID() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.conn != nil
+	if c.conn == nil {
+		return 0
+	}
+	return c.connection
+}
+
+// Disconnect retires only the stream that owns the unfinished request.
+// Run owns reconnect/backoff. A delayed timeout must never close its replacement.
+func (c *Client) Disconnect(id uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id != 0 && c.connection == id && c.conn != nil {
+		c.conn.Close()
+		c.conn, c.sess = nil, nil
+	}
+}
+
+// SendAccounts keeps the ordered, untagged replies on a single connection.
+// The entire batch shares its deadline, including time spent writing.
+func (c *Client) SendAccounts(id uint64, addrs []proto.Hash, deadline time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id == 0 || c.connection != id || c.conn == nil {
+		return net.ErrClosed
+	}
+	for _, a := range addrs {
+		if err := c.sendBeforeLocked(proto.MsgGetAcct, a[:], deadline); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Client) Send(typ byte, payload []byte) error {
@@ -92,10 +130,16 @@ func (c *Client) Send(typ byte, payload []byte) error {
 }
 
 func (c *Client) sendLocked(typ byte, payload []byte) error {
+	return c.sendBeforeLocked(typ, payload, time.Now().Add(10*time.Second))
+}
+
+func (c *Client) sendBeforeLocked(typ byte, payload []byte, deadline time.Time) error {
 	if c.conn == nil {
 		return net.ErrClosed
 	}
-	c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
 	if c.sess != nil {
 		return writeSecure(c.conn, c.sess, typ, payload)
 	}
@@ -160,6 +204,8 @@ func (c *Client) runConn(ctx context.Context) (time.Duration, bool) {
 	// pointers land, and the node drops any peer whose first frame is not
 	// HELLO, so the indexer must not be able to slip a frame in ahead of it.
 	c.mu.Lock()
+	c.connection++
+	id := c.connection
 	c.conn, c.sess = conn, sess
 	err = c.sendLocked(proto.MsgHello, make([]byte, 32))
 	c.mu.Unlock()
@@ -167,7 +213,7 @@ func (c *Client) runConn(ctx context.Context) (time.Duration, bool) {
 		log.Printf("p2p: hello: %v", err)
 		return 2 * time.Second, true
 	}
-	if !c.emit(ctx, Frame{}) {
+	if !c.emit(ctx, Frame{Connection: id}) {
 		return 0, false
 	}
 	// gossip is per-connection state (the "answered once" latch resets on
@@ -196,7 +242,10 @@ func (c *Client) runConn(ctx context.Context) (time.Duration, bool) {
 			}
 			continue
 		}
-		if !c.emit(ctx, Frame{typ, p}) {
+		if typ == 0 { // Only the local transport may signal a new connection.
+			break
+		}
+		if !c.emit(ctx, Frame{Type: typ, Payload: p, Connection: id}) {
 			return 0, false
 		}
 	}
@@ -222,8 +271,6 @@ func keyed(key []byte, parts ...[]byte) []byte {
 	}
 	return h.Sum(nil)
 }
-
-
 
 func makeNonce(seq uint64) []byte {
 	n := make([]byte, chacha20poly1305.NonceSizeX)
@@ -270,7 +317,6 @@ func readRaw(r io.Reader) (byte, []byte, error) {
 	_, err := io.ReadFull(r, p)
 	return h[4], p, err
 }
-
 
 // newSessionKeys builds a session from the two derived direction keys.
 func newSessionKeys(txKey, rxKey []byte) (*session, error) {

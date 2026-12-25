@@ -325,4 +325,19 @@ func setMeta(ctx context.Context, e execer, m map[string]string) error {
 	return nil
 }
 
-func (s *Store) SetMeta(ctx context.Context, m map[string]string) error { return setMeta(ctx, s.DB, m) }
+// Publish a check and its timestamp, height and coverage together. Readers
+// must never combine an old success with a new check's freshness.
+func (s *Store) SetMeta(ctx context.Context, m map[string]string) error {
+	if len(m) <= 1 {
+		return setMeta(ctx, s.DB, m)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := setMeta(ctx, tx, m); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

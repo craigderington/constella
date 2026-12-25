@@ -49,6 +49,8 @@
 {{define "ledger-status"}}<span id="ledger-status" role="status">
   {{if eq .Stats.Meta.check "ok"}}<span class="pulse">Ledger verified at share <b>{{num .Stats.Meta.check_height}}</b></span>
   {{else if eq .Stats.Meta.check "sample"}}<span class="pulse">Ledger sample verified at share <b>{{num .Stats.Meta.check_height}}</b> ({{.Stats.Meta.check_count}} of {{.Stats.Meta.check_total}}, rotating)</span>
+  {{else if eq .Stats.Meta.check "pending"}}<span class="pulse">Ledger verification pending</span>
+  {{else if eq .Stats.Meta.check "stale"}}<span class="pulse bad">Ledger verification stale · last checked at share <b>{{num .Stats.Meta.check_height}}</b></span>
   {{else if .Stats.Meta.check}}<span class="pulse bad">Ledger differs from node: {{.Stats.Meta.check}}</span>
   {{else}}<span class="pulse">Cross-checking ledger with node</span>{{end}}
   {{if .Stats.Meta.check}}{{with .Stats.Meta.check_at}}{{$at := .}}{{with checkAge .}}

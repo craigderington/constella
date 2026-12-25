@@ -3,6 +3,7 @@ import copy
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('preflight', ROOT/'deploy/mainnet/preflight.py')
@@ -28,6 +29,23 @@ class Preflight(unittest.TestCase):
         module.validate(data)
         self.assertNotIn('private-test-value', str(module.summarize(data[2])))
         self.assertNotIn('Env', module.summarize(data[2]))
+
+    def test_version_probe_accepts_only_the_two_known_recovery_images_entrypoints(self):
+        node = self.containers()[0]
+        expected = 'constella test protocol=5 network=testnet chain=743c9132822e62ea'
+        with patch.object(module, 'run', return_value=expected) as run:
+            for path in ('/constella', '/node'):
+                node['Path'] = path
+                self.assertEqual(module.node_version(node), expected)
+                run.assert_called_with(module.DOCKER + ['exec', node['Id'], path, '--version'])
+            run.return_value = expected + 'ff'
+            with self.assertRaises(ValueError):
+                module.node_version(node)
+            run.reset_mock()
+            node['Path'] = '/unknown'
+            with self.assertRaises(ValueError):
+                module.node_version(node)
+            run.assert_not_called()
 
     def test_wrong_network_project_mining_storage_and_public_database_refused(self):
         mutations = [

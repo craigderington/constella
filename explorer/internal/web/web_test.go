@@ -62,7 +62,9 @@ func TestRefreshIncludesLedgerAndPeerStatus(t *testing.T) {
 		meta map[string]string
 		want string
 	}{
-		{"pending", nil, "Cross-checking ledger with node"},
+		{"pending", map[string]string{"check": "pending"}, "Ledger verification pending"},
+		{"stale", map[string]string{"check": "stale", "check_height": "143"}, "Ledger verification stale"},
+		{"unknown", nil, "Cross-checking ledger with node"},
 		{"matched", map[string]string{"check": "ok", "check_height": "143"}, "Ledger verified at share <b>143</b>"},
 		{"advanced", map[string]string{"check": "ok", "check_height": "144", "check_at": "2026-10-04T20:00:00Z"}, "Ledger verified at share <b>144</b>"},
 		{"sample", map[string]string{"check": "sample", "check_height": "145", "check_count": "8", "check_total": "20"}, "Ledger sample verified at share <b>145</b> (8 of 20, rotating)"},
@@ -246,6 +248,27 @@ func TestIndexerLive(t *testing.T) {
 	for _, c := range cases {
 		if got := indexerLive(c.meta); got != c.want {
 			t.Errorf("%s: indexerLive = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestLedgerFreshnessIsIndependentOfChainProgress(t *testing.T) {
+	now := time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ check, at, want string }{
+		{"ok", "2026-12-24T16:58:01Z", "ok"},
+		{"ok", "2026-12-24T16:58:00Z", "stale"},
+		{"sample", "2026-12-24T16:57:00Z", "stale"},
+		{"sample", "2026-12-24T17:00:00Z", "sample"},
+		{"ok", "", "stale"},
+		{"ok", "bad", "stale"},
+		{"ok", "2026-12-24T17:00:06Z", "stale"},
+		{"pending", "", "pending"},
+		{"mismatch: 1 account", "2026-12-24T16:00:00Z", "mismatch: 1 account"},
+	} {
+		m := map[string]string{"check": tc.check, "check_at": tc.at, "updated_at": now.Format(time.RFC3339), "check_height": "42"}
+		ageLedgerCheck(m, now)
+		if m["check"] != tc.want || m["check_at"] != tc.at || m["check_height"] != "42" {
+			t.Errorf("%+v: %v", tc, m)
 		}
 	}
 }

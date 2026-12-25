@@ -19,8 +19,14 @@ def require(ok, message):
     if not ok: raise ValueError(message)
 
 
+def genesis_reached(network, now):
+    start = network.get('genesis_time')
+    return type(start) is int and 0 < start <= now.timestamp()
+
+
 def checkpoint_ok(public, local, network, now, genesis=False):
     try:
+        if not genesis_reached(network, now): return False
         meta = public['meta']
         if meta['network'] != 'mainnet' or meta['chain_id'] != network['chain_id'] or local['chain_id'] != network['chain_id']: return False
         if meta['peer'] != 'true' or meta['check'] != 'ok': return False
@@ -28,13 +34,17 @@ def checkpoint_ok(public, local, network, now, genesis=False):
         for key in ('updated_at', 'check_at'):
             age = (now - dt.datetime.fromisoformat(meta[key].replace('Z', '+00:00'))).total_seconds()
             if not 0 <= age < 90: return False
-        if int(meta['height']) != local['height'] or meta['tip'] != local['tip']: return False
+        if type(local['height']) is not int or local['height'] < 0: return False
+        if meta['height'] != str(local['height']) or meta['tip'] != local['tip']: return False
         if not re.fullmatch(r'[a-f0-9]{64}', local['tip']): return False
         if local['height'] == 0:
             return (genesis and local['tip'] == network['genesis_id'] and
-                    all(int(row[k]) == 0 for row in local['accounts'].values() for k in ('amount', 'nonce', 'next')))
-        return int(meta['check_count']) > 0
-    except (KeyError, ValueError, TypeError):
+                    all(meta[k] == '0' for k in ('check_height', 'check_count', 'check_total',
+                                                'escrow', 'txs', 'sci_paid', 'sci_claims', 'blocks')) and
+                    bool(local['accounts']) and
+                    all(row[k] == '0' for row in local['accounts'].values() for k in ('amount', 'nonce', 'next')))
+        return not genesis and int(meta['check_count']) > 0
+    except (AttributeError, KeyError, ValueError, TypeError):
         return False
 
 
@@ -49,13 +59,22 @@ def main():
     parser.add_argument('--genesis-bootstrap', action='store_true')
     parser.add_argument('--receipt', type=Path)
     args = parser.parse_args()
-    network = json.loads(args.manifest.read_text())
+    manifest = args.manifest.read_bytes()
+    network = json.loads(manifest)
     require(network['network'] == 'mainnet-v5' and network['chain_id'] == 'c3a06d881699acdf', 'wrong profile; requalify after any identity change')
     require(re.fullmatch(r'sha256:[a-f0-9]{64}', args.expected_image), 'pin the full qualified image ID')
     if args.action == 'release':
-        require(network['mainnet_approved'] and network['network_frozen'], 'mainnet is not approved/frozen; mining stays held')
+        require(network['mainnet_approved'] is True and network['network_frozen'] is True, 'mainnet is not approved/frozen; mining stays held')
+        require(not network.get('launch_hold'), 'mainnet launch hold remains in effect')
+        require(genesis_reached(network, dt.datetime.now(dt.timezone.utc)), 'genesis time missing or not reached')
+        # The compiled v5 identity remains pinned until a replacement packet
+        # is qualified. A changed timestamp alone must never authorize mining.
+        require(network['genesis_time'] == 1795996800 and
+                network['genesis_id'] == 'd7038d69d89efe5dd79c80cecfdd61771ac146e5644e39de3e225067398cc7fa',
+                'wrong genesis; requalify after any identity change')
         require(args.checkpoint_client and args.explorer and args.receipt, 'release needs matching client, approved Explorer and a new receipt path')
-        require(args.explorer.startswith('https://'), 'use the approved HTTPS mainnet Explorer')
+        require(args.explorer.startswith('https://') and args.explorer.rstrip('/') == network['explorer'].rstrip('/'),
+                'use the approved HTTPS mainnet Explorer')
         require(not args.receipt.exists(), 'never overwrite release evidence')
     compose = DOCKER + ['compose', '--env-file', str(args.env_file.resolve()), '-p', PROJECT,
                         '-f', str(ROOT / 'deploy/mainnet/compose.miner.yml')]
@@ -82,6 +101,7 @@ def main():
     binding = node['NetworkSettings']['Ports']['7045/tcp'][0]
     require(binding['HostIp'] == '127.0.0.1', 'expected loopback P2P binding')
     local = json.loads(run([str(args.checkpoint_client.resolve()), '127.0.0.1:' + binding['HostPort'], env['CONSTELLA_ADDR']]))
+    require(set(local['accounts']) == {env['CONSTELLA_ADDR']}, 'checkpoint missing the requested payout key')
     request = urllib.request.Request(args.explorer.rstrip('/') + '/api/stats', headers={'Cache-Control':'no-cache'})
     with urllib.request.urlopen(request, timeout=15) as response: public = json.load(response)
     require(checkpoint_ok(public, local, network, dt.datetime.now(dt.timezone.utc), args.genesis_bootstrap), 'no fresh matching full checkpoint; stays held')
@@ -95,13 +115,14 @@ def main():
               'value=$(cat /thermal/cpu_millidegrees); case "$value" in ""|*[!0-9]*) exit 1;; esac; '
               'age=$(( $(date +%s) - $(stat -c %Y /thermal/cpu_millidegrees) )); '
               'test "$age" -ge 0; test "$age" -le 3; test "$value" -ge 1000; test "$value" -lt ' + str(cap) + '; '
+              'test "$(date +%s)" -ge ' + str(network['genesis_time']) + '; '
               'ln -s cpu_millidegrees /thermal/mining_cpu_millidegrees')
     os.umask(0o077)
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     # Prepare durable evidence BEFORE the side effect; retain it after failures.
     with args.receipt.open('x') as stream:
         json.dump({'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'container': node['Id'], 'image': node['Image'],
-                   'checkpoint': local, 'manifest_sha256': hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
+                   'checkpoint': local, 'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
                    'phase': 'release_requested; check actual duty and accepted shares separately'}, stream, indent=2)
         stream.flush(); os.fsync(stream.fileno())
     cp('exec', '-T', 'temperature', 'sh', '-eu', '-c', script)

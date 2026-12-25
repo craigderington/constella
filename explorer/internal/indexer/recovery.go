@@ -87,6 +87,12 @@ func (x *Indexer) loadRecovery(ctx context.Context, progress func(LoadProgress))
 	if err := x.finishRecoveryTail(ctx); err != nil {
 		return err
 	}
+	if x.chain.Tip.Height == 0 {
+		// A restored genesis check belongs to the previous connection.
+		if err := x.invalidateGenesis(ctx); err != nil {
+			return err
+		}
+	}
 	log.Printf("indexer: recovered committed state at height %d; validated %d outstanding records after cursor %d", x.accounting.Tip().Height, processed, start)
 	progress(LoadProgress{Phase: "history_loaded", Processed: processed, Total: processed, Height: x.chain.Tip.Height})
 	return nil
