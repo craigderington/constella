@@ -22,8 +22,16 @@ import (
 
 // Embedded files keep existing installations working without a UI mount.
 //
-//go:embed templates/*.html static/*.css static/*.js
+//go:embed templates/*.html static/*.css static/*.js static/og-*.jpg
 var tfs embed.FS
+
+// Serve social cards independently of the hot-reloaded UI so cached previews
+// survive bundle changes and page requests never have to rehash the JPEGs.
+func socialImage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Type", "image/jpeg")
+	http.ServeFileFS(w, r, tfs, "static"+r.URL.Path)
+}
 
 var pageNames = []string{"overview", "share", "address", "records", "missing", "observatory"}
 var assetNames = []string{"explorer.css", "explorer.js", "observatory.css", "observatory.js"}

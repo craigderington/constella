@@ -65,7 +65,8 @@ func serveLocalObservatory(parent context.Context, address string, h *observator
 			http.Redirect(w, r, "/observatory", http.StatusFound)
 			return
 		}
-		if r.URL.Path == "/observatory" || strings.HasPrefix(r.URL.Path, "/api/observatory/") || strings.HasPrefix(r.URL.Path, "/assets/") {
+		if r.URL.Path == "/observatory" || r.URL.Path == "/og-observatory.jpg" ||
+			strings.HasPrefix(r.URL.Path, "/api/observatory/") || strings.HasPrefix(r.URL.Path, "/assets/") {
 			routes.ServeHTTP(w, r)
 			return
 		}

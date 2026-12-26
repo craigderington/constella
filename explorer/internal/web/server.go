@@ -40,6 +40,8 @@ func NewWithUI(st *store.Store, ui *UI) *Server {
 func (s *Server) Routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /{$}", s.overview)
+	m.HandleFunc("GET /og-explorer.jpg", socialImage)
+	m.HandleFunc("GET /og-observatory.jpg", socialImage)
 	m.HandleFunc("GET /share/{id}", s.share)
 	m.HandleFunc("GET /height/{h}", s.height)
 	m.HandleFunc("GET /address/{addr}", s.address)
