@@ -34,3 +34,38 @@
     } catch {} finally { refreshing = false; }
   }, 10000);
 })();
+
+// The target is provisional. Reaching it does not confirm a launch.
+(() => {
+  const banner = document.querySelector('.launch');
+  if (!banner) return;
+  const target = Date.parse(banner.querySelector('time').dateTime);
+  const key = 'launch-dismissed-' + target;
+  try { if (sessionStorage.getItem(key)) return; } catch {}
+  const digits = banner.querySelectorAll('.launch-clock b');
+  let timeout;
+  function stop() {
+    clearTimeout(timeout);
+    document.removeEventListener('visibilitychange', update);
+    banner.hidden = true;
+  }
+  function update() {
+    clearTimeout(timeout);
+    const ms = target - Date.now();
+    if (!(ms > 0)) return stop();
+    const s = Math.ceil(ms / 1000);
+    const values = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60];
+    digits.forEach((digit, i) => {
+      const value = String(values[i]).padStart(2, '0');
+      if (digit.textContent !== value) digit.textContent = value;
+    });
+    banner.hidden = false;
+    if (!document.hidden) timeout = setTimeout(update, ms % 1000 || 1000);
+  }
+  banner.querySelector('button').addEventListener('click', () => {
+    stop();
+    try { sessionStorage.setItem(key, '1'); } catch {}
+  });
+  document.addEventListener('visibilitychange', update);
+  update();
+})();

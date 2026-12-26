@@ -235,10 +235,113 @@ footer p{max-width:62ch}
 .foot-links a:hover{border-bottom-color:var(--brass)}
 .sig{font-family:var(--display);font-style:italic;color:var(--brass-dim);font-size:16px}
 @media(max-width:520px){.spec div{flex-direction:column;gap:3px}.spec dd{text-align:left;overflow-wrap:anywhere}}
+
+/* Mainnet launch countdown */
+.launch {
+  position: relative;
+  background: radial-gradient(ellipse at 50% 160%, #203c59, transparent 75%), #081426;
+  color: #fff1d6;
+  border-bottom: 1px solid #987a42;
+  padding: 13px 52px;
+}
+.launch:not([hidden]) {
+  display: flex; justify-content: center; align-items: center; gap: clamp(20px, 5vw, 72px);
+}
+.launch::before, .launch::after {
+  content: ""; position: absolute; inset: 0 auto 0 0;
+  width: min(24%, calc(50% - 365px), 360px); pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 86'%3E%3Cpath d='M-8 48L49 62 86 25 130 36 158 13 228 55 255 42' stroke='%23dec17c' stroke-opacity='.35' fill='none'/%3E%3Cpath d='M82 25l3-1 1-5 1 5 3 1-3 1-1 5-1-5zM224 55l3-1 1-5 1 5 3 1-3 1-1 5-1-5z' fill='%23ffda8b'/%3E%3Cg fill='%23e6ca8d'%3E%3Ccircle cx='49' cy='62' r='2'/%3E%3Ccircle cx='130' cy='36' r='1.6'/%3E%3Ccircle cx='158' cy='13' r='2'/%3E%3Ccircle cx='255' cy='42' r='1.2'/%3E%3C/g%3E%3Cpath d='M23 19h2m100 51h2m74-48h2m-19 33h2m76 13h2M53 32h1m90 19h1m-39-37h1m137 5h1' stroke='%23a9bfdb'/%3E%3C/svg%3E") left center / 100% auto no-repeat;
+}
+.launch::after { left: auto; right: 0; transform: rotate(180deg); mask-image: linear-gradient(to right, transparent 48px, black 75px); }
+.launch-date { display: flex; align-items: center; gap: 16px; font: 26px/1.15 var(--serif, var(--display)); }
+.launch-date svg { color: #ebc476; }
+.launch-date time { display: block; margin-top: 5px; color: #d3dce7; font: 13px/1.4 var(--mono); }
+.launch-clock { display: grid; grid-template-columns: repeat(4, 1fr); width: 20rem; text-align: center; }
+.launch-clock span {
+  position: relative; color: #d3dce7; text-transform: uppercase;
+  font: 11px/1.5 var(--mono); letter-spacing: .08em;
+}
+.launch-clock b { display: block; color: #ffda8b; font: 500 30px/1.2 var(--mono); letter-spacing: 0; }
+.launch-clock span + span::before {
+  content: ""; position: absolute; top: 13px; left: -1px; width: 3px; height: 3px;
+  border-radius: 50%; background: #a38c62; box-shadow: 0 8px #a38c62;
+}
+.launch button {
+  position: absolute; right: 10px; top: calc(50% - 20px); width: 40px; height: 40px;
+  padding: 0; background: transparent; border: 0; color: #aabdd0; font: 24px/1 sans-serif; cursor: pointer;
+}
+.launch button:is(:hover, :focus-visible) { color: #ffda8b; }
+@media (max-width: 760px) {
+  .launch:not([hidden]) { flex-direction: column; gap: 10px; padding: 14px 8px; }
+  .launch-date { text-align: center; font-size: 22px; }
+  .launch-date svg { position: absolute; left: 12px; top: 16px; width: 29px; }
+  .launch::before, .launch::after { display: none; }
+  .launch-date time { font-size: 12px; }
+  .launch-clock { max-width: 100%; }
+  .launch-clock b { font-size: 26px; }
+  .launch-clock span { font-size: 10px; }
+  .launch button { top: 4px; right: 4px; }
+}
 </style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<aside class="launch" aria-label="Mainnet launch" hidden>
+  <div class="launch-date">
+    <svg aria-hidden="true" width="60" height="60" viewBox="-30 -30 60 60" fill="none" stroke="currentColor">
+      <circle r="21" opacity=".6"/><circle r="25" stroke-dasharray="1 4.24"/>
+      <ellipse rx="31" ry="10" transform="rotate(-32)" opacity=".8"/>
+      <path fill="currentColor" stroke="none" d="M0-19 3-4 14 0 3 4 0 19-3 4-14 0-3-4Z"/>
+      <circle cx="14" cy="-16" r="2" fill="currentColor"/>
+    </svg>
+    <div>Mainnet launch
+      <time datetime="2027-01-01T00:00:00Z">Target · Jan 1, 2027 · 00:00 UTC</time>
+    </div>
+  </div>
+  <div class="launch-clock" role="timer" aria-label="Time until the mainnet launch target">
+    <span><b></b> Days</span>
+    <span><b></b> Hours</span>
+    <span><b></b> Minutes</span>
+    <span><b></b> Seconds</span>
+  </div>
+  <button type="button" aria-label="Dismiss countdown" title="Dismiss countdown">×</button>
+</aside>
+<script>
+// The target is provisional. Reaching it does not confirm a launch.
+(() => {
+  const banner = document.querySelector('.launch');
+  if (!banner) return;
+  const target = Date.parse(banner.querySelector('time').dateTime);
+  const key = 'launch-dismissed-' + target;
+  try { if (sessionStorage.getItem(key)) return; } catch {}
+  const digits = banner.querySelectorAll('.launch-clock b');
+  let timeout;
+  function stop() {
+    clearTimeout(timeout);
+    document.removeEventListener('visibilitychange', update);
+    banner.hidden = true;
+  }
+  function update() {
+    clearTimeout(timeout);
+    const ms = target - Date.now();
+    if (!(ms > 0)) return stop();
+    const s = Math.ceil(ms / 1000);
+    const values = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60];
+    digits.forEach((digit, i) => {
+      const value = String(values[i]).padStart(2, '0');
+      if (digit.textContent !== value) digit.textContent = value;
+    });
+    banner.hidden = false;
+    if (!document.hidden) timeout = setTimeout(update, ms % 1000 || 1000);
+  }
+  banner.querySelector('button').addEventListener('click', () => {
+    stop();
+    try { sessionStorage.setItem(key, '1'); } catch {}
+  });
+  document.addEventListener('visibilitychange', update);
+  update();
+})();
+</script>
 <div class="wrap">
 
   <header class="mast">

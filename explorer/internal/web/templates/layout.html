@@ -39,6 +39,28 @@
 <link rel="stylesheet" href="{{asset "explorer.css"}}">
 </head>
 <body>
+{{if and (ne network "mainnet") (ne .Title "Observatory")}}
+<aside class="launch" aria-label="Mainnet launch" hidden>
+  <div class="launch-date">
+    <svg aria-hidden="true" width="60" height="60" viewBox="-30 -30 60 60" fill="none" stroke="currentColor">
+      <circle r="21" opacity=".6"/><circle r="25" stroke-dasharray="1 4.24"/>
+      <ellipse rx="31" ry="10" transform="rotate(-32)" opacity=".8"/>
+      <path fill="currentColor" stroke="none" d="M0-19 3-4 14 0 3 4 0 19-3 4-14 0-3-4Z"/>
+      <circle cx="14" cy="-16" r="2" fill="currentColor"/>
+    </svg>
+    <div>Mainnet launch
+      <time datetime="2027-01-01T00:00:00Z">Target · Jan 1, 2027 · 00:00 UTC</time>
+    </div>
+  </div>
+  <div class="launch-clock" role="timer" aria-label="Time until the mainnet launch target">
+    <span><b></b> Days</span>
+    <span><b></b> Hours</span>
+    <span><b></b> Minutes</span>
+    <span><b></b> Seconds</span>
+  </div>
+  <button type="button" aria-label="Dismiss countdown" title="Dismiss countdown">×</button>
+</aside>
+{{end}}
 <div class="netband" role="status"><div class="wrap">
   {{if eq network "mainnet"}}
     <span class="net-name">Mainnet</span>

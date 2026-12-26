@@ -54,6 +54,27 @@ func emptyOf(name string) any {
 	return nil
 }
 
+func TestLaunchCountdownScope(t *testing.T) {
+	s := New(nil)
+	for _, tc := range []struct {
+		name, title, template string
+		show                  bool
+	}{
+		{"overview", "Overview", "layout", proto.NetworkName() != "mainnet"},
+		{"overview", "Overview", "refresh", false},
+		{"observatory", "Observatory", "layout", false},
+	} {
+		var buf strings.Builder
+		p := page{tc.title, &store.Stats{}, emptyOf(tc.name), true}
+		if err := s.pages[tc.name].ExecuteTemplate(&buf, tc.template, p); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(buf.String(), `class="launch"`) != tc.show {
+			t.Errorf("%s/%s on %s: expected countdown visibility %t", tc.name, tc.template, proto.NetworkName(), tc.show)
+		}
+	}
+}
+
 // Poll responses must carry changing header/footer state as well as the body.
 func TestRefreshIncludesLedgerAndPeerStatus(t *testing.T) {
 	s := New(nil)
