@@ -49,6 +49,7 @@ func (n *Node) IsBlock() bool { return n.TLen >= proto.BlockK }
 // Chain is the explorer's sharechain view. It mirrors the node's stateless
 // share rules; v5 also independently verifies transaction signatures.
 type Chain struct {
+	parentState parentCache
 	nodes       map[proto.Hash]*Node
 	orphans     map[proto.Hash][]*proto.Msg
 	orphanBytes int
@@ -317,6 +318,13 @@ func (c *Chain) accept(m *proto.Msg, id proto.Hash, par *Node, now int64) (*Node
 	n := &Node{Msg: m, ID: id, Parent: par, Height: par.Height + 1,
 		Work: w, TLen: tl, P: p.String(), SciBase: base}
 	isTip := n.Work > c.Tip.Work || (n.Work == c.Tip.Work && bytes.Compare(id[:], c.Tip.ID[:]) < 0)
+	var publish func()
+	if proto.ShareVersion == 6 {
+		publish, err = c.planV6(n, isTip)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if c.history != nil {
 		if err := c.history.Insert(n, isTip); err != nil {
 			return nil, err
@@ -326,6 +334,9 @@ func (c *Chain) accept(m *proto.Msg, id proto.Hash, par *Node, now int64) (*Node
 	c.remember(n)
 	if isTip {
 		c.Tip = n
+		if publish != nil {
+			publish()
+		}
 	}
 	return n, nil
 }
@@ -339,6 +350,12 @@ func (c *Chain) Add(m *proto.Msg) (added []*Node, missing *proto.Hash, err error
 // AddAt is used during persistence replay with now=0, matching the node's
 // startup path, which validates historical records without a wall-clock bound.
 func (c *Chain) AddAt(m *proto.Msg, now int64) (added []*Node, missing *proto.Hash, err error) {
+	if proto.ShareVersion == 6 {
+		m, err = prepareV6(m, now)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if m.Share.Version != proto.ShareVersion || (proto.ShareVersion >= 4 && m.Share.Rsv != proto.NetworkMarker) {
 		return nil, nil, ErrInvalid
 	}

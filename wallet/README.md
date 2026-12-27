@@ -9,6 +9,32 @@
 
 # Constella Wallet
 
+## Offline storage development profile
+
+The optional `statev6` feature selects a dedicated embedded core for milestone
+6 interoperability tests. Build it in a separate target directory to preserve
+any existing wallet binary. From `wallet/` on a workstation with cached crates,
+run the following commands.
+
+```sh
+export CARGO_TARGET_DIR="$(mktemp -d)"
+cargo test --offline --locked --features statev6
+cargo run --offline --locked --features statev6 -- --profile
+cargo run --offline --locked --features statev6 -- --wallet-core fixture
+```
+
+Expect chain `36f50d32d358c7c1`, genesis
+`4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb`,
+`offline_only=true`, and the fixed transaction in
+[`../tests/fixtures/statev6-fixture.json`](../tests/fixtures/statev6-fixture.json). The
+`--wallet-core verify HEX` operation checks a serialized transaction's signature
+under this development chain's signing domain. It does not check balance,
+nonce availability or inclusion. The fixture uses a published synthetic seed.
+This profile has no keyfile, resolver, broadcast or interactive wallet backend.
+Network features are mutually exclusive. No public release is authorized.
+
+## Historical v5 wallet
+
 Component v0.3.1 is part of the project v0.1 testnet release candidate. It updates
 the TLS/runtime lockfile; the v0.3.0 host installations described below are
 historical deployment evidence. See [release qualification](../docs/release-v0.1.md)

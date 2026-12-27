@@ -39,9 +39,10 @@ def identity(packet, rehearsal, public):
             "malformed chain or genesis ID")
     if not rehearsal:
         require(not packet.get("launch_hold") and
-                chain not in {"743c9132822e62ea", "c3a06d881699acdf", "6eb22e34e13a3a2f"} and
+                chain not in {"743c9132822e62ea", "c3a06d881699acdf", "6eb22e34e13a3a2f", "36f50d32d358c7c1"} and
                 genesis not in {"d7038d69d89efe5dd79c80cecfdd61771ac146e5644e39de3e225067398cc7fa",
-                                "b171ab8ed89f0a6af5222e30522067680a72d021875ff748f61c14e6634a0510"},
+                                "b171ab8ed89f0a6af5222e30522067680a72d021875ff748f61c14e6634a0510",
+                                "4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb"},
                 "held, retired or QA-only network")
     return chain, genesis
 

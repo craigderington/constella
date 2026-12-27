@@ -33,11 +33,38 @@ class ReleaseCheck(unittest.TestCase):
         self.assertIn('chain ID disagrees', problems)
         self.assertIn('node disagrees', problems)
 
+    def test_miner_date_constraints_are_visible_even_with_approvals(self):
+        profiles = check.profiles(check.ROOT)
+        dates = check.activation_evidence(check.ROOT, profiles)
+        self.assertEqual(dates['times_utc']['miner_target'], check.TARGET.isoformat())
+        self.assertFalse(dates['miner_time_checks_compatible'])
+        self.assertFalse(dates['matches_target'])
+        for profile in ('miner', 'node', 'explorer'):
+            profiles[profile]['genesis_time'] = int(check.TARGET.timestamp())
+        self.assertTrue(check.activation_evidence(check.ROOT, profiles)['matches_target'])
+
+    def test_ambiguous_miner_target_fails_closed(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            (root / 'tools').mkdir()
+            source = (check.ROOT / 'tools/mainnet-miner.py').read_text()
+            (root / 'tools/mainnet-miner.py').write_text(source + '\nLAUNCH_TARGET_UTC = 1\n')
+            with self.assertRaisesRegex(ValueError, 'ambiguous'):
+                check.activation_evidence(root, check.profiles(check.ROOT))
+
     def test_freeze_and_approval_require_boolean_values(self):
         self.candidate.update(network_frozen=1, mainnet_approved=True)
         self.roadmap.update(network_frozen=True, mainnet_approved='true')
         self.assertIn('Candidate lacks freeze', self.assess())
         self.assertIn('Roadmap lacks freeze', self.assess())
+
+    def test_offline_m6_identity_cannot_be_promoted(self):
+        self.candidate.update(network_frozen=True, mainnet_approved=True,
+                              status='approved', launch_hold=False, qa_only=False)
+        for field, value in (('chain_id', '36f50d32d358c7c1'),
+                             ('genesis_id', '4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb')):
+            with self.subTest(field=field), patch.dict(self.candidate, {field: value}):
+                self.assertIn('M6 development chain or genesis is ineligible.', self.assess())
 
     def test_missing_or_duplicate_milestones(self):
         self.roadmap['milestones'] = [{'id': n, 'status': 'passed'} for n in (6, 6, 8)]

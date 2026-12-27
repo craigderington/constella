@@ -587,7 +587,9 @@ fn mining_receipt_migration_keeps_pending_transactions_and_locking() {
 #[test]
 fn selected_network_has_separate_keys_receipts_and_labels() {
     use model::{DEFAULT_EXPLORER, DEFAULT_PEER, KEY_PATH, MINING_STATE_PATH, NETWORK, STATE_PATH};
-    assert!(KEY_PATH.contains(if cfg!(feature = "mainnet") {
+    assert!(KEY_PATH.contains(if cfg!(feature = "statev6") {
+        "state-v6-dev"
+    } else if cfg!(feature = "mainnet") {
         "mainnet"
     } else {
         "testnet"
@@ -599,10 +601,20 @@ fn selected_network_has_separate_keys_receipts_and_labels() {
         "743c9132822e62ea",
         "e46fea4617869975",
         "c3a06d881699acdf",
+        "6eb22e34e13a3a2f",
+        "36f50d32d358c7c1",
     ] {
         let mut state = Store::memory().data;
         state["chain_id"] = json!(chain);
         assert_eq!(Store::validate(&state).is_ok(), chain == CHAIN);
+    }
+    if cfg!(feature = "statev6") {
+        assert_eq!(CHAIN, "36f50d32d358c7c1");
+        assert_eq!(NETWORK, "statev6");
+        assert!(STATE_PATH.contains("statev6"));
+        assert!(MINING_STATE_PATH.contains("statev6"));
+        assert!(DEFAULT_PEER.is_empty());
+        assert!(DEFAULT_EXPLORER.is_empty());
     }
     if cfg!(feature = "mainnet") {
         assert_eq!(CHAIN, "c3a06d881699acdf");
@@ -652,4 +664,31 @@ fn mainnet_ui_requires_checksummed_recipient_before_account_or_signing_access() 
             .iter()
             .all(|c| c[0] != "prepare" && c[0] != "broadcast")
     );
+}
+
+#[test]
+fn foreign_review_and_history_cannot_change_wallet_state() {
+    let mut f = Fixture::new();
+    let mut review = f.review();
+    let calls = f.state.lock().unwrap().calls.len();
+    let previous = f.wallet.store.data.clone();
+    let history = json!({"address":f.wallet.view.address,"txs":[]});
+    for chain in [
+        "2094b0868a27b032",
+        "743c9132822e62ea",
+        "c3a06d881699acdf",
+        "6eb22e34e13a3a2f",
+        "36f50d32d358c7c1",
+    ] {
+        if chain == CHAIN {
+            continue;
+        }
+        review["chain_id"] = json!(chain);
+        assert!(f.wallet.send(&review).is_err());
+        let stats = json!({"meta":{"chain_id":chain,"height":"100"}});
+        assert!(f.wallet.reconcile(&stats, &history).is_err());
+        assert_eq!(f.wallet.view.chain_height, 0);
+        assert_eq!(f.wallet.store.data, previous);
+        assert_eq!(f.state.lock().unwrap().calls.len(), calls);
+    }
 }

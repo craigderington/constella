@@ -2,8 +2,24 @@
  * retain their existing in-memory representation; ancestry/payload history and
  * all older undo records live on disk. No native struct/pointer is serialized. */
 #define REC_ACCOUNT_BYTES 92
-#define REC_LEDGER_BYTES 140
-#define REC_UNDO_HEAD 84
+/* LED1 and UND1 use the original big-endian 32-bit field. The development
+ * profile uses a distinct tag and the same little-endian u64 as sci_paid.
+ * Both versions place the root immediately after the claim count. */
+#if CONSTELLA_NETWORK == 6
+#define REC_LEDGER_MAGIC "LED2"
+#define REC_UNDO_MAGIC "UND2"
+#define put_claims recovery_put64
+#define read_claims recovery_read64
+#else
+#define REC_LEDGER_MAGIC "LED1"
+#define REC_UNDO_MAGIC "UND1"
+#define put_claims recovery_key
+#define read_claims recovery_key_read
+#endif
+#define REC_LEDGER_ROOT (72 + sizeof(ledger_claims_t))
+#define REC_LEDGER_BYTES (REC_LEDGER_ROOT + 32 + 32)
+#define REC_UNDO_ROOT (48 + sizeof(ledger_claims_t))
+#define REC_UNDO_HEAD (REC_UNDO_ROOT + 32)
 #define REC_UNDO_MAX (PPLNS_N + SCI_WINDOW * SHARE_MAX_SCI + SHARE_MAX_TX * 3 + 2)
 
 static int ledger_record_valid(const uint8_t *record, size_t length) {
@@ -37,11 +53,11 @@ static int decode_account(acct_t *account, int index, const uint8_t *record, siz
 static int encode_ledger(uint8_t out[REC_LEDGER_BYTES], const ledger_t *L, const uint8_t root[32]) {
     entry_t entry;
     if (chain_header(L->cache->tip, &entry)) return -1;
-    memcpy(out, "LED1", 4); recovery_key(out + 4, (uint32_t)L->cache->tip);
+    memcpy(out, REC_LEDGER_MAGIC, 4); recovery_key(out + 4, (uint32_t)L->cache->tip);
     memcpy(out + 8, entry.id, 32); recovery_key(out + 40, (uint32_t)L->n);
     recovery_put64(out + 44, L->escrow); recovery_put64(out + 52, L->txs); recovery_put64(out + 60, L->sci_paid);
-    recovery_key(out + 68, L->blocks); recovery_key(out + 72, L->sci_claims);
-    memcpy(out + 76, root, 32); recovery_checksum(out + 108, out, 108);
+    recovery_key(out + 68, L->blocks); put_claims(out + 72, L->sci_claims);
+    memcpy(out + REC_LEDGER_ROOT, root, 32); recovery_checksum(out + REC_LEDGER_BYTES - 32, out, REC_LEDGER_BYTES - 32);
     return 0;
 }
 
@@ -72,12 +88,12 @@ static int encode_undo(const ledger_undo *undo, uint8_t **out, size_t *length) {
     *length = REC_UNDO_HEAD + (size_t)undo->n * REC_ACCOUNT_BYTES + 32;
     uint8_t *record = malloc(*length);
     if (!record) return -1;
-    memcpy(record, "UND1", 4);
+    memcpy(record, REC_UNDO_MAGIC, 4);
     recovery_key(record + 4, (uint32_t)undo->tip); recovery_key(record + 8, (uint32_t)undo->parent);
     recovery_key(record + 12, (uint32_t)undo->accounts); recovery_key(record + 16, (uint32_t)undo->n);
     recovery_put64(record + 20, undo->escrow); recovery_put64(record + 28, undo->txs); recovery_put64(record + 36, undo->sci_paid);
-    recovery_key(record + 44, undo->blocks); recovery_key(record + 48, undo->sci_claims);
-    memcpy(record + 52, undo->root, 32);
+    recovery_key(record + 44, undo->blocks); put_claims(record + 48, undo->sci_claims);
+    memcpy(record + REC_UNDO_ROOT, undo->root, 32);
     for (int i = 0; i < undo->n; i++) encode_account(record + REC_UNDO_HEAD + (size_t)i * REC_ACCOUNT_BYTES, undo->a[i].index, &undo->a[i].before);
     recovery_checksum(record + *length - 32, record, *length - 32);
     *out = record;
@@ -93,7 +109,7 @@ static ledger_undo *read_undo(int index) {
     if (!record) return NULL;
     size_t capacity = length;
     if (recovery_get(REC_UNDO, key, sizeof key, record, &capacity) != 1 || capacity != length ||
-        memcmp(record, "UND1", 4) || !ledger_record_valid(record, length)) goto failed;
+        memcmp(record, REC_UNDO_MAGIC, 4) || !ledger_record_valid(record, length)) goto failed;
     uint32_t n = recovery_key_read(record + 16), accounts = recovery_key_read(record + 12);
     uint32_t parent = recovery_key_read(record + 8);
     entry_t entry;
@@ -105,8 +121,8 @@ static ledger_undo *read_undo(int index) {
     undo->tip = index; undo->parent = (int)parent; undo->accounts = (int)accounts;
     undo->n = undo->cap = (int)n;
     undo->escrow = recovery_read64(record + 20); undo->txs = recovery_read64(record + 28); undo->sci_paid = recovery_read64(record + 36);
-    undo->blocks = recovery_key_read(record + 44); undo->sci_claims = recovery_key_read(record + 48);
-    memcpy(undo->root, record + 52, 32);
+    undo->blocks = recovery_key_read(record + 44); undo->sci_claims = read_claims(record + 48);
+    memcpy(undo->root, record + REC_UNDO_ROOT, 32);
     undo->a = n ? malloc((size_t)n * sizeof *undo->a) : NULL;
     if (n && !undo->a) { undo_free(undo); goto failed; }
     for (uint32_t i = 0; i < n; i++) {
@@ -150,7 +166,7 @@ static int restore_ledger(ledger_t *L) {
         ledger_free(L); *L = next;
         return 0;
     }
-    if (found != 1 || length != sizeof record || memcmp(record, "LED1", 4) || !ledger_record_valid(record, length) ||
+    if (found != 1 || length != sizeof record || memcmp(record, REC_LEDGER_MAGIC, 4) || !ledger_record_valid(record, length) ||
         recovery_key_read(record + 4) >= (uint32_t)chain_count() || recovery_key_read(record + 40) > INT_MAX) return -1;
     entry_t entry;
     int at = (int)recovery_key_read(record + 4), count = (int)recovery_key_read(record + 40);
@@ -158,7 +174,7 @@ static int restore_ledger(ledger_t *L) {
     ledger_t next = {0};
     next.cache = calloc(1, sizeof *next.cache);
     if (!next.cache) return -1;
-    next.cache->tip = at; memcpy(next.cache->root, record + 76, 32);
+    next.cache->tip = at; memcpy(next.cache->root, record + REC_LEDGER_ROOT, 32);
     next.n = next.cap = count;
     if ((size_t)count > SIZE_MAX / sizeof *next.a) goto failed;
     next.a = count ? calloc((size_t)count, sizeof *next.a) : NULL;
@@ -166,7 +182,7 @@ static int restore_ledger(ledger_t *L) {
     account_load load = {.ledger = &next, .expected = count};
     if (recovery_each(REC_ACCOUNTS, load_account, &load) || load.loaded != count || memcmp(load.root, next.cache->root, 32)) goto failed;
     next.escrow = recovery_read64(record + 44); next.txs = recovery_read64(record + 52); next.sci_paid = recovery_read64(record + 60);
-    next.blocks = recovery_key_read(record + 68); next.sci_claims = recovery_key_read(record + 72);
+    next.blocks = recovery_key_read(record + 68); next.sci_claims = read_claims(record + 72);
     if (!at && (count || next.escrow || next.txs || next.sci_paid || next.blocks || next.sci_claims)) goto failed;
     if (count) {
         uint32_t capacity = 64;

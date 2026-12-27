@@ -68,18 +68,42 @@ pub fn expand(path: PathBuf) -> Result<PathBuf> {
 }
 fn run() -> Result<()> {
     let args = Args::parse();
+    #[cfg(feature = "statev6")]
+    ensure!(
+        args.profile && std::env::args_os().len() == 2,
+        "Offline statev6 wallet supports --profile and synthetic fixtures only"
+    );
     if args.profile {
-        println!(
-            "{}",
-            serde_json::json!({
-                "component": "constella-wallet", "version": env!("CARGO_PKG_VERSION"),
-                "network": model::NETWORK, "chain_id": model::CHAIN,
-                "key_path": KEY_PATH, "state_path": STATE_PATH,
-                "mining_state_path": MINING_STATE_PATH, "default_peer": DEFAULT_PEER,
-                "default_explorer": DEFAULT_EXPLORER, "mainnet_approved": false,
-                "independently_audited": false
-            })
-        );
+        let profile = serde_json::json!({
+            "component": "constella-wallet", "version": env!("CARGO_PKG_VERSION"),
+            "network": model::NETWORK, "chain_id": model::CHAIN,
+            "key_path": KEY_PATH, "state_path": STATE_PATH,
+            "mining_state_path": MINING_STATE_PATH, "default_peer": DEFAULT_PEER,
+            "default_explorer": DEFAULT_EXPLORER, "mainnet_approved": false,
+            "independently_audited": false
+        });
+        #[cfg(feature = "statev6")]
+        let profile = {
+            let core = Backend::new(None)?.call(&["profile"])?;
+            ensure!(
+                core["genesis_id"] == model::GENESIS_ID,
+                "Development genesis mismatch"
+            );
+            let mut profile = profile;
+            for field in [
+                "genesis_id",
+                "genesis_time",
+                "wire_magic",
+                "share_size",
+                "marker",
+                "protocol_version",
+            ] {
+                profile[field] = core[field].clone();
+            }
+            profile["offline_only"] = true.into();
+            profile
+        };
+        println!("{profile}");
         return Ok(());
     }
     ensure!(
@@ -179,6 +203,7 @@ fn main() {
         }
         // The C resolver re-execs /proc/self/exe with an empty environment.
         // Dispatch before Clap, terminal setup, or any wallet/key access.
+        #[cfg(not(feature = "statev6"))]
         Some(flag) if flag == "--resolve-seed" => {
             embedded_main(true);
             return;
@@ -195,6 +220,7 @@ fn embedded_main(resolver: bool) {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     unsafe extern "C" {
         fn constella_wallet_main(argc: libc::c_int, argv: *mut *mut libc::c_char) -> libc::c_int;
+        #[cfg(not(feature = "statev6"))]
         fn resolve_main(argc: libc::c_int, argv: *mut *mut libc::c_char) -> libc::c_int;
     }
     let args: Vec<CString> = std::env::args_os()
@@ -207,6 +233,9 @@ fn embedded_main(resolver: bool) {
     let code = unsafe {
         libc::alarm(20);
         if resolver {
+            #[cfg(feature = "statev6")]
+            unreachable!("no resolver in the offline wallet");
+            #[cfg(not(feature = "statev6"))]
             resolve_main(args.len() as libc::c_int, argv.as_mut_ptr())
         } else {
             constella_wallet_main(args.len() as libc::c_int, argv.as_mut_ptr())

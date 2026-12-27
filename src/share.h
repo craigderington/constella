@@ -8,8 +8,13 @@
 #include "tx.h"
 #include "science.h"
 
+#if SHARE_VERSION == 6
+#define SHARE_HDR  148
+#define SHARE_SIZE 156
+#else
 #define SHARE_HDR  116
 #define SHARE_SIZE 124
+#endif
 #define SHARE_MAX_TX 16
 #define SHARE_MSG_MAX (SHARE_SIZE + 2 + SHARE_MAX_TX * TX_SIZE + 2 + SHARE_MAX_SCI * SCI_SIZE)
 
@@ -22,6 +27,9 @@ typedef struct {
     uint16_t bits;         /* candidate size */
     uint16_t rsv;
     uint8_t  tx_root[32];  /* commits the share's txs and science claims into the seed */
+#if SHARE_VERSION == 6
+    uint8_t parent_state[32]; /* zero only for the no-parent genesis */
+#endif
     uint64_t k;            /* offset: p = base + 210*k */
 } share_t;
 

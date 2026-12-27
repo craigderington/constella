@@ -45,7 +45,7 @@ static int disk_valid_meta(const uint8_t *record) {
         memcmp(record + 8, network, 8) || chain_header(0, &genesis) || memcmp(record + 16, genesis.id, 32) ||
         index >= (uint32_t)chain_count() || chain_header((int)index, &tip) || memcmp(record + 48, tip.id, 32) ||
         recovery_read64(record + 80) != tip.height || recovery_read64(record + 160) > UINT32_MAX ||
-        recovery_read64(record + 168) > UINT32_MAX) return -1;
+        recovery_read64(record + 168) > LEDGER_CLAIMS_MAX) return -1;
     if (!index && (recovery_read64(record + 88) || recovery_read64(record + 136) ||
         recovery_read64(record + 144) || recovery_read64(record + 152) ||
         recovery_read64(record + 160) || recovery_read64(record + 168))) return -1;
@@ -55,7 +55,7 @@ static void disk_load_scalars(ledger_t *L, const uint8_t *meta) {
     L->cache->tip = (int)recovery_key_read(meta + 4);
     L->escrow = recovery_read64(meta + 136); L->txs = recovery_read64(meta + 144);
     L->sci_paid = recovery_read64(meta + 152); L->blocks = (uint32_t)recovery_read64(meta + 160);
-    L->sci_claims = (uint32_t)recovery_read64(meta + 168);
+    L->sci_claims = (ledger_claims_t)recovery_read64(meta + 168);
 }
 static state_totals disk_totals(const uint8_t *meta) {
     return (state_totals){recovery_read64(meta + 136), recovery_read64(meta + 144), recovery_read64(meta + 152),
@@ -182,7 +182,7 @@ static int disk_load(ledger_t *L) {
         length = sizeof meta;
         if (state_db_blob_get(d->db, "C", 1, meta, &length) != 0 || state_db_account_count(d->db, &accounts) ||
             state_db_nodes(d->db, &nodes) || state_db_blob_count(d->db, &blobs) || accounts || nodes || blobs) goto failed;
-        L->cache->tip = 0; L->escrow = L->txs = L->sci_paid = 0; L->blocks = L->sci_claims = 0;
+        L->cache->tip = 0; L->escrow = L->txs = L->sci_paid = 0; L->blocks = 0; L->sci_claims = 0;
         if (disk_write_totals(L) || disk_pack_meta(L, meta) ||
             state_db_blob_put(d->db, "C", 1, meta, sizeof meta, 1) || disk_check_state(d, meta) || state_db_commit(d->db)) goto failed;
     } else {
@@ -285,6 +285,10 @@ static int disk_recover_failure(ledger_t *L) {
 static int disk_append(ledger_t *L, int index) {
     ledger_disk *d = L->disk; uint8_t next[DISK_META_BYTES], key[33]; entry_t entry;
     if (chain_header(index, &entry) || entry.parent != L->cache->tip || state_db_begin(d->db, 1) || disk_base(d)) return disk_recover_failure(L);
+#if CONSTELLA_NETWORK == 6
+    if (entry.height != recovery_read64(d->meta + 80) + 1 || memcmp(entry.s.prev, d->meta + 48, 32))
+        return disk_recover_failure(L);
+#endif
     d->writing = 1; d->count = 0; d->failed = 0;
     ledger_undo marker = {0}; L->record = &marker;
     int result = apply_one(L, index); L->record = NULL;
@@ -312,11 +316,31 @@ static int disk_rewind(ledger_t *L) {
         state_db_blob_put(d->db, "C", 1, previous, sizeof previous, 0) || disk_check_state(d, previous) || state_db_commit(d->db)) return disk_recover_failure(L);
     memcpy(d->meta, previous, sizeof previous); return 0;
 }
-static int disk_sync(ledger_t *L) {
+#if CONSTELLA_NETWORK == 6
+/* Apply the noncanonical suffix in forward order. Halving bounds recursion
+ * by the bit width of a height even when the fork exceeds the header cache.
+ * No account table or unbounded vector of ancestors is constructed. */
+static int disk_branch_append(ledger_t *L, int target, uint32_t count) {
+    if (!count) return L->cache->tip == target ? 0 : -1;
+    if (chain_interrupted()) return -1;
+    if (count == 1) return disk_append(L, target);
+    uint32_t tail = count / 2;
+    int middle = target;
+    for (uint32_t i = 0; i < tail; ++i) {
+        entry_t e;
+        if (chain_interrupted() || chain_header(middle, &e) || e.parent < 0 || e.parent >= middle) return -1;
+        middle = e.parent;
+    }
+    if (disk_branch_append(L, middle, count - tail)) return -1;
+    return disk_branch_append(L, target, tail);
+}
+#endif
+
+static int disk_move(ledger_t *L, int best) {
     ledger_disk *d = L->disk;
     if ((!d->loaded || d->failed) && disk_load(L)) return -1;
     if (state_db_begin(d->db, 0) || disk_base(d) || state_db_commit(d->db)) return disk_recover_failure(L);
-    int best = chain_tip(), old = L->cache->tip, fork = best; entry_t left, right;
+    int old = L->cache->tip, fork = best; entry_t left, right;
     while (old != fork) {
         if (chain_interrupted() || chain_header(old, &left) || chain_header(fork, &right)) return disk_recover_failure(L);
         if (left.height >= right.height) old = left.parent;
@@ -336,6 +360,11 @@ static int disk_sync(ledger_t *L) {
         if (restore_tail(L->cache)) return disk_recover_failure(L);
     }
     if (chain_header(best, &right) || chain_header(L->cache->tip, &left)) return disk_recover_failure(L);
+#if CONSTELLA_NETWORK == 6
+    if (right.height < left.height) return -1;
+    if (best != chain_tip())
+        return disk_branch_append(L, best, right.height - left.height);
+#endif
     for (uint64_t h = (uint64_t)left.height + 1; h <= right.height; h++) {
         if (chain_interrupted()) return disk_recover_failure(L);
         int index = chain_at_height((uint32_t)h);
@@ -343,6 +372,19 @@ static int disk_sync(ledger_t *L) {
     }
     return L->cache->tip == best ? 0 : -1;
 }
+static int disk_sync(ledger_t *L) { return disk_move(L, chain_tip()); }
+
+#if CONSTELLA_NETWORK == 6
+/* Only for the separate validation cursor. Never call on a serving ledger. */
+int ledger_disk_parent(ledger_t *cursor, int parent, uint8_t out[32]) {
+    uint8_t root[32];
+    uint64_t accounts;
+    if (!cursor || !cursor->disk || !out || parent < 0 || parent >= chain_count() ||
+        disk_move(cursor, parent) || cursor->cache->tip != parent) return -1;
+    return ledger_disk_root(cursor, root, out, &accounts);
+}
+#endif
+
 int ledger_disk_root(ledger_t *L, uint8_t map_root[32], uint8_t checkpoint[32], uint64_t *accounts) {
     if (!L || !L->disk || !L->disk->loaded || L->disk->failed || !map_root || !checkpoint || !accounts) return -1;
     ledger_disk *d = L->disk;

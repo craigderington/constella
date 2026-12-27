@@ -66,6 +66,8 @@ class Web(unittest.TestCase):
         self.assertEqual(web.identity(packet, False, True), (CHAIN, GENESIS))
         for override in (dict(genesis_time=1795996800), dict(network_frozen=False), dict(mainnet_approved=1),
                          dict(launch_hold="pending"), dict(chain_id="6eb22e34e13a3a2f"),
+                         dict(chain_id="36f50d32d358c7c1"),
+                         dict(genesis_id="4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb"),
                          dict(network="testnet"), dict(qa_only=True), dict(chain_id=CHAIN.upper()),
                          dict(genesis_id="0" * 64)):
             with self.subTest(override), self.assertRaises(ValueError):

@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
     printf("\",\"tip\":\""); hex(tip->id);
     printf("\",\"height\":%u,\"known\":%d,\"escrow\":%" PRIu64
            ",\"blocks\":%u,\"txs\":%" PRIu64 ",\"sci_paid\":%" PRIu64
-           ",\"sci_claims\":%u,\"accounts\":[",
+           ",\"sci_claims\":%" LEDGER_CLAIMS_PRI ",\"accounts\":[",
            tip->height, chain_count()-1, ledger.escrow, ledger.blocks,
            ledger.txs, ledger.sci_paid, ledger.sci_claims);
     for (int i = 0; i < ledger.n; i++) {

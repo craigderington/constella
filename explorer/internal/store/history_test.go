@@ -29,6 +29,12 @@ func historyFixture(t *testing.T) [][]byte {
 			name = "sync-fork.mainnet-v5"
 		}
 	}
+	if proto.NetworkHeader == "network_testnet_recovery_1.h" {
+		name = "sync-fork.testnet-recovery-1"
+	}
+	if proto.ShareVersion == 6 {
+		name = "sync-fork.state-v6"
+	}
 	raw, err := os.ReadFile("../../../tests/fixtures/" + name)
 	if err != nil {
 		t.Fatal(err)

@@ -183,7 +183,7 @@ static int lmdb_chain_init(const char *directory, accept_fn callback) {
     if (recovery_enabled() || (mkdir(directory, 0700) && errno != EEXIST)) return -1;
     int parent = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (parent < 0) return -1;
-    const char *files[] = {"shares.v3", "shares.testnet-v4", "shares.mainnet-v4", "shares.testnet-v5", "shares.mainnet-v5", "shares.testnet-recovery-1"};
+    const char *files[] = {"shares.v3", "shares.testnet-v4", "shares.mainnet-v4", "shares.testnet-v5", "shares.mainnet-v5", "shares.testnet-recovery-1", "shares.state-v6-dev"};
     struct stat st;
     for (unsigned i = 0; i < sizeof files / sizeof *files; i++) {
         if (!strcmp(files[i], CHAIN_FILE)) continue;
@@ -225,6 +225,9 @@ static int lmdb_chain_init(const char *directory, accept_fn callback) {
     if (recovery_count(REC_ENTRIES, &entries) || recovery_count(REC_IDS, &ids) ||
         recovery_count(REC_CANONICAL, &canonical) || entries != (size_t)nE || ids != entries ||
         canonical != (size_t)best.height + 1 || chain_find(gid) != 0) goto failed;
+#if SHARE_VERSION == 6 && CONSTELLA_STATE_LEDGER
+    if (open_validation_cursor(parent)) goto failed;
+#endif
     int fd = openat(parent, CHAIN_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0 && errno != ENOENT) goto failed;
     if (fd >= 0) {

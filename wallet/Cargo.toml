@@ -11,6 +11,7 @@ default = ["embedded-core"]
 embedded-core = []
 recovery-testnet = []
 mainnet = ["dep:bech32"]
+statev6 = ["embedded-core"]
 
 [dependencies]
 anyhow = "1.0"

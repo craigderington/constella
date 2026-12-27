@@ -72,7 +72,7 @@ func TestDiskIndexerPersistenceBackpressureAndRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	x.onShare(t.Context(), records[0])
+	x.onFixtureShare(t.Context(), records[0])
 	addOracle(records[0])
 	x.flush(t.Context())
 	assertState()
@@ -80,9 +80,9 @@ func TestDiskIndexerPersistenceBackpressureAndRestart(t *testing.T) {
 		CREATE TRIGGER reject_raw BEFORE INSERT ON shares FOR EACH ROW EXECUTE FUNCTION reject_raw_share()`); err != nil {
 		t.Fatal(err)
 	}
-	x.onShare(t.Context(), records[1])
+	x.onFixtureShare(t.Context(), records[1])
 	held := x.chain.Len()
-	x.onShare(t.Context(), records[2])
+	x.onFixtureShare(t.Context(), records[2])
 	if x.chain.Len() != held || len(x.pendingShares) != 1 || !x.dirty {
 		t.Fatal("raw outage did not bound held ingress")
 	}
@@ -93,7 +93,7 @@ func TestDiskIndexerPersistenceBackpressureAndRestart(t *testing.T) {
 	x.flush(t.Context())
 	assertState()
 	for _, raw := range records[2:] {
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 		addOracle(raw)
 	}
 	x.flush(t.Context())
@@ -181,11 +181,11 @@ func TestIndexerAppendPublicationAndReplayFallback(t *testing.T) {
 		}
 	}
 	records := replayFixture(t)
-	x.onShare(t.Context(), records[0])
+	x.onFixtureShare(t.Context(), records[0])
 	x.flush(t.Context())
 	assertLedger()
 	published := x.ledger
-	x.onShare(t.Context(), records[1]) // raw history may persist ahead of derived state
+	x.onFixtureShare(t.Context(), records[1]) // raw history may persist ahead of derived state
 	if _, err := s.DB.ExecContext(t.Context(), `CREATE FUNCTION reject_indexer_tip() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.key='tip' THEN RAISE EXCEPTION 'injected indexer failure'; END IF; RETURN NEW; END $$;
 		CREATE TRIGGER reject_tip BEFORE INSERT OR UPDATE ON meta FOR EACH ROW EXECUTE FUNCTION reject_indexer_tip()`); err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestIndexerAppendPublicationAndReplayFallback(t *testing.T) {
 	x.flush(t.Context())
 	assertLedger()
 	for _, raw := range records[2:] {
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 	}
 	x.flush(t.Context())
 	assertLedger()

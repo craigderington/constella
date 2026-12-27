@@ -33,6 +33,9 @@ func env(k, d string) string {
 }
 
 func main() {
+	if proto.ShareVersion == 6 {
+		log.Fatal("statev6 is an offline validation experiment only")
+	}
 	log.SetFlags(log.Ltime)
 	showVersion := flag.Bool("version", false, "print release and network identity without opening a database")
 	checkUI := flag.String("check-ui", "", "validate a presentation directory without connecting to a database or node")

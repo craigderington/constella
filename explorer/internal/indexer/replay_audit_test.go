@@ -38,16 +38,16 @@ type replayAccount struct {
 
 // These are all account/state fields maintained by the independent C ledger.
 type replayState struct {
-	Genesis   string          `json:"genesis"`
-	Tip       string          `json:"tip"`
-	Height    uint32          `json:"height"`
-	Known     int             `json:"known"`
-	Escrow    uint64          `json:"escrow"`
-	Blocks    uint32          `json:"blocks"`
-	Txs       uint64          `json:"txs"`
-	SciPaid   uint64          `json:"sci_paid"`
-	SciClaims uint32          `json:"sci_claims"`
-	Accounts  []replayAccount `json:"accounts"`
+	Genesis   string                      `json:"genesis"`
+	Tip       string                      `json:"tip"`
+	Height    uint32                      `json:"height"`
+	Known     int                         `json:"known"`
+	Escrow    uint64                      `json:"escrow"`
+	Blocks    uint32                      `json:"blocks"`
+	Txs       uint64                      `json:"txs"`
+	SciPaid   uint64                      `json:"sci_paid"`
+	SciClaims consensus.ScienceClaimCount `json:"sci_claims"`
+	Accounts  []replayAccount             `json:"accounts"`
 }
 
 func replayStateOf(x *Indexer) replayState {
@@ -61,6 +61,22 @@ func replayStateOf(x *Indexer) replayState {
 	}
 	slices.SortFunc(s.Accounts, func(a, b replayAccount) int { return strings.Compare(a.Addr, b.Addr) })
 	return s
+}
+
+func TestScienceClaimCounterPublication(t *testing.T) {
+	x := New(nil, nil)
+	x.ledger = &consensus.Ledger{SciClaims: ^consensus.ScienceClaimCount(0)}
+	want := "4294967295"
+	if proto.ShareVersion == 6 {
+		want = "18446744073709551615"
+	}
+	if got := x.ledgerMeta(x.chain.Genesis, x.ledger)["sci_claims"]; got != want {
+		t.Fatalf("published science count %q, want %q", got, want)
+	}
+	b, err := json.Marshal(replayStateOf(x))
+	if err != nil || !strings.Contains(string(b), `"sci_claims":`+want+`,`) {
+		t.Fatalf("replay science counter encoding: %s %v", b, err)
+	}
 }
 
 type replayTable struct {

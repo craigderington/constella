@@ -1,6 +1,7 @@
 #include "state_snapshot.h"
 #include "chain.h"
 #include "cold_store.h"
+#include "ledger.h"
 #include "recovery.h"
 #include "vendor/monocypher.h"
 #include <errno.h>
@@ -93,7 +94,7 @@ static int header_decode(state_snapshot_info *i,
       memcmp(identity + 8, c->genesis, 32) || c->height > UINT32_MAX ||
       c->accounts > UINT64_MAX - 513 ||
       c->records != c->accounts + contexts(c->height) + 1 ||
-      i->totals.blocks > UINT32_MAX || i->totals.sci_claims > UINT32_MAX ||
+      i->totals.blocks > UINT32_MAX || i->totals.sci_claims > LEDGER_CLAIMS_MAX ||
       state_checkpoint_value(commitment, c) ||
       memcmp(commitment, i->commitment, 32))
     return -1;

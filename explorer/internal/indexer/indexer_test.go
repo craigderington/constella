@@ -75,6 +75,16 @@ func TestAccountCheckBatchRotatesPastFirstPage(t *testing.T) {
 	}
 }
 
+// Exercise live ingress after the private fixture's activation time even when
+// tests run before genesis. Historical replay's zero-clock bypass is unused.
+func (x *Indexer) onFixtureShare(ctx context.Context, raw []byte) {
+	if proto.ShareVersion == 6 {
+		x.onShareAt(ctx, raw, proto.GenesisTime+28*proto.ShareSpacing)
+		return
+	}
+	x.onShare(ctx, raw)
+}
+
 func replayFixture(t *testing.T) [][]byte {
 	t.Helper()
 	fixture := "sync-fork.v3"
@@ -92,6 +102,9 @@ func replayFixture(t *testing.T) [][]byte {
 	}
 	if proto.NetworkHeader == "network_testnet_recovery_1.h" {
 		fixture = "sync-fork.testnet-recovery-1"
+	}
+	if proto.ShareVersion == 6 {
+		fixture = "sync-fork.state-v6"
 	}
 	raw, err := os.ReadFile("../../../tests/fixtures/" + fixture)
 	if err != nil {
@@ -141,18 +154,18 @@ func TestForkSyncCursorAdvancesWithoutCanonicalProgress(t *testing.T) {
 	count := x.chain.Len()
 	first, _ := proto.ParseMsg(records[0])
 	side, _ := proto.ParseMsg(records[28])
-	x.onShare(context.Background(), records[0]) // known canonical record
+	x.onFixtureShare(context.Background(), records[0]) // known canonical record
 	if x.chain.Len() != count || checkedLocator(t, x)[0] != first.Share.ID() {
 		t.Fatal("duplicate batch did not advance locator")
 	}
-	x.onShare(context.Background(), records[28]) // new, weaker fork
+	x.onFixtureShare(context.Background(), records[28]) // new, weaker fork
 	if x.chain.Tip.ID != tip || x.chain.Len() != count+1 || checkedLocator(t, x)[0] != side.Share.ID() {
 		t.Fatal("weaker branch did not advance locator independently of tip")
 	}
 	if len(x.pendingShares) != 1 {
 		t.Fatal("failed insert did not retain validated share")
 	}
-	x.onShare(context.Background(), []byte{1, 2, 3})
+	x.onFixtureShare(context.Background(), []byte{1, 2, 3})
 	if checkedLocator(t, x)[0] != side.Share.ID() {
 		t.Fatal("malformed input moved cursor")
 	}

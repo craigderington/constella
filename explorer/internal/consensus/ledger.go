@@ -40,13 +40,21 @@ type Ledger struct {
 	Payouts    []Payout
 	Applied    map[TxKey]bool // false = included but skipped
 	SciPaid    uint64
-	SciClaims  uint32
+	SciClaims  ScienceClaimCount
 	SciPayouts []Payout
 	SciPayable map[TxKey]bool // historical in Build; batch-only in incremental updates
 	// A prepared incremental update owns only changed accounts. Reads fall
 	// through to the committed ledger; acct copies before any mutation.
 	base *Ledger
 	read AccountReader
+}
+
+func (l *Ledger) countScienceClaims(n int) {
+	// Check before adding, even when the counter itself already uses 64 bits.
+	if uint64(n) > uint64(^ScienceClaimCount(0)-l.SciClaims) {
+		panic("ledger science claim count overflow")
+	}
+	l.SciClaims += ScienceClaimCount(n)
 }
 
 func addBalance(a *Account, v uint64) {
@@ -293,10 +301,7 @@ func Build(path []*Node) *Ledger {
 				sciWork = append(sciWork, SciWork(claim.G))
 			}
 		}
-		if uint64(l.SciClaims)+uint64(len(sciOwners)) > uint64(^uint32(0)) {
-			panic("ledger science claim count overflow")
-		}
-		l.SciClaims += uint32(len(sciOwners))
+		l.countScienceClaims(len(sciOwners))
 		if len(sciOwners) > 0 {
 			if rel := SciRelease(l.Escrow); rel > 0 {
 				if ^uint64(0)-l.SciPaid < rel {

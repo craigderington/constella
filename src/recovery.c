@@ -15,6 +15,9 @@
 #if CONSTELLA_STATE_LEDGER
 #include "cold_store.h"
 #include "share.h"
+#if SHARE_VERSION == 6
+#include "chain.h"
+#endif
 static int archive_unavailable;
 int recovery_archive_unavailable(void){return archive_unavailable;}
 void recovery_archive_retry(void){archive_unavailable=0;}
@@ -52,6 +55,9 @@ void recovery_abort(void) {
 }
 
 void recovery_close(void) {
+#if CONSTELLA_STATE_LEDGER && SHARE_VERSION == 6
+    chain_close_validation_cursor();
+#endif
     recovery_abort();
     if (environment) mdb_env_close(environment);
     environment = NULL;

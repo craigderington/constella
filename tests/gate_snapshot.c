@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
         hex_enc(id, tip->id, 32);
         printf("{\"tip\":\"%s\",\"height\":%u,\"work\":%" PRIu64 ",", id, tip->height, tip->work);
         printf("\"ledger\":{\"escrow\":%" PRIu64 ",\"txs\":%" PRIu64
-               ",\"blocks\":%u,\"sci_paid\":%" PRIu64 ",\"sci_claims\":%u,\"accounts\":[",
+               ",\"blocks\":%u,\"sci_paid\":%" PRIu64 ",\"sci_claims\":%" LEDGER_CLAIMS_PRI ",\"accounts\":[",
                ledger.escrow, ledger.txs, ledger.blocks, ledger.sci_paid, ledger.sci_claims);
         /* Sorting is for evidence only, after replay; do not use ledger.idx again. */
         if (ledger.n > 1) qsort(ledger.a, (size_t)ledger.n, sizeof *ledger.a, account_order);

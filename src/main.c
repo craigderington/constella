@@ -3,6 +3,9 @@
 #include "node.h"
 #include "resolve.h"
 #include "params.h"
+#if SHARE_VERSION == 6
+#error "statev6 is an offline validation experiment only"
+#endif
 #include "sieve.h"
 #include "util.h"
 #include "version.h"

@@ -39,7 +39,8 @@ type AuthenticatedState struct {
 	Ref                  statetree.Ref
 	MapRoot, Commitment  proto.Hash
 	Escrow, Txs, SciPaid uint64
-	Blocks, SciClaims    uint32
+	Blocks               uint32
+	SciClaims            consensus.ScienceClaimCount
 }
 
 func (c AuthenticatedState) common() statetree.Checkpoint {

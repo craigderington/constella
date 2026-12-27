@@ -15,7 +15,11 @@ import (
 func fixture(t *testing.T) []byte {
 	t.Helper()
 	name := strings.TrimSuffix(strings.TrimPrefix(proto.NetworkHeader, "network_"), ".h")
-	names := map[string]string{"legacy": "v3", "testnet_v4": "testnet-v4", "mainnet_v4": "mainnet-v4", "testnet_v5": "testnet-v5", "mainnet_v5": "mainnet-v5", "testnet_recovery_1": "testnet-recovery-1"}
+	names := map[string]string{
+		"legacy": "v3", "testnet_v4": "testnet-v4", "mainnet_v4": "mainnet-v4",
+		"testnet_v5": "testnet-v5", "mainnet_v5": "mainnet-v5",
+		"testnet_recovery_1": "testnet-recovery-1", "state_v6": "state-v6",
+	}
 	data, err := os.ReadFile("../../../tests/fixtures/sync-fork." + names[name])
 	if err != nil {
 		t.Fatal(err)

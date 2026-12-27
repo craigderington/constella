@@ -366,7 +366,7 @@ static void report_balance(void) {
     fmt_amount(e, L.escrow);
     fmt_amount(sp, L.sci_paid);
     log_msg("ledger: blocks=%u txs=%llu mine=%s (%u shares) science-escrow=%s "
-            "science-paid=%s claims=%u",
+            "science-paid=%s claims=%" LEDGER_CLAIMS_PRI,
             L.blocks, (unsigned long long)L.txs, m, a ? a->shares : 0, e, sp, L.sci_claims);
 }
 

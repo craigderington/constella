@@ -236,6 +236,15 @@ func (x *Indexer) requestChain(force bool) {
 }
 
 func (x *Indexer) onShare(ctx context.Context, raw []byte) {
+	x.onShareAt(ctx, raw, time.Now().Unix())
+}
+
+func (x *Indexer) onShareAt(ctx context.Context, raw []byte, now int64) {
+	// The zero timestamp that bypasses wall-clock checks is reserved for
+	// historical replay. Never accept it on the live ingestion path.
+	if now == 0 {
+		return
+	}
 	// Hold ingress while raw persistence is unavailable. Otherwise the retry
 	// slice can retain every new accepted message despite a bounded node cache.
 	if len(x.pendingShares) > 0 {
@@ -250,7 +259,7 @@ func (x *Indexer) onShare(ctx context.Context, raw []byte) {
 	if err != nil {
 		return
 	}
-	added, missing, err := x.chain.Add(m)
+	added, missing, err := x.chain.AddAt(m, now)
 	if missing != nil {
 		x.requestChain(false)
 		return

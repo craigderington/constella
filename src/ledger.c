@@ -21,7 +21,8 @@ typedef struct { int index; acct_t before; } acct_undo;
 typedef struct ledger_undo {
     int tip, parent, accounts, n, cap, failed;
     uint64_t escrow, txs, sci_paid;
-    uint32_t blocks, sci_claims;
+    uint32_t blocks;
+    ledger_claims_t sci_claims;
     acct_undo *a;
 #if CONSTELLA_RECOVERY
     uint8_t root[32];
@@ -251,6 +252,11 @@ int ledger_sci_pay(ledger_t *L, const uint8_t (*owners)[32], const uint64_t *w,
 int ledger_build(ledger_t *L) {
     int *path, n = chain_path(&path);
     if (n < 0) return -1;
+    return ledger_build_path(L, path, n);
+}
+
+int ledger_build_path(ledger_t *L, int *path, int n) {
+    if (!path || n < 1 || path[0] != 0) { free(path); return -1; }
     uint8_t (*win)[32] = malloc(PPLNS_N * 32);
     uint64_t *wt = malloc(PPLNS_N * sizeof *wt);
     sci_seen_t *seen = malloc(sizeof *seen);
@@ -273,7 +279,7 @@ int ledger_build(ledger_t *L) {
             if (r == LEDGER_NOMEM) goto fail;
         }
         for (int c = 0; c < e->nsci; c++)
-            pay[j * SHARE_MAX_SCI + c] =
+            pay[(size_t)j * SHARE_MAX_SCI + c] =
                 (uint8_t)sci_seen_mark(seen, e->s.miner, sci_epoch(e->height), e->sci[c].k);
         if (e->tlen < BLOCK_K) continue;
         int lo = j - PPLNS_N + 1 < 1 ? 1 : j - PPLNS_N + 1, c = 0;
@@ -294,13 +300,13 @@ int ledger_build(ledger_t *L) {
             if (chain_read(path[i], &other)) goto fail;
             const entry_t *x = &other.entry;
             for (int c = 0; c < x->nsci; c++) {
-                if (!pay[i * SHARE_MAX_SCI + c]) continue;
+                if (!pay[(size_t)i * SHARE_MAX_SCI + c]) continue;
                 memcpy(scim[sc], x->s.miner, 32);
                 sciw[sc++] = sci_work(x->sci[c].g);
             }
         }
-        if ((uint64_t)sc > (uint64_t)UINT32_MAX - L->sci_claims) goto fail;
-        L->sci_claims += (uint32_t)sc;
+        if ((ledger_claims_t)sc > LEDGER_CLAIMS_MAX - L->sci_claims) goto fail;
+        L->sci_claims += (ledger_claims_t)sc;
         if (ledger_sci_pay(L, (const uint8_t (*)[32])scim, sciw, sc, e->s.miner)) goto fail;
 
         if (L->blocks == UINT32_MAX) goto fail;
@@ -406,8 +412,8 @@ static int apply_one(ledger_t *L, int idx) {
             memcpy(owners[n], x->s.miner, 32); weights[n++] = sci_work(x->sci[j].g);
         }
     }
-    if ((uint64_t)n > (uint64_t)UINT32_MAX - L->sci_claims || L->blocks == UINT32_MAX) return -1;
-    L->sci_claims += (uint32_t)n;
+    if ((ledger_claims_t)n > LEDGER_CLAIMS_MAX - L->sci_claims || L->blocks == UINT32_MAX) return -1;
+    L->sci_claims += (ledger_claims_t)n;
     if (ledger_sci_pay(L, (const uint8_t (*)[32])owners, weights, n, e->s.miner)) return -1;
     L->blocks++;
     return 0;

@@ -31,7 +31,7 @@ type ledgerCheckpoint struct {
 	Blocks      uint32
 	Txs         uint64
 	SciPaid     uint64
-	SciClaims   uint32
+	SciClaims   consensus.ScienceClaimCount
 	AccountRoot proto.Hash
 	Accounts    uint64
 }
@@ -127,7 +127,7 @@ func checkpointFromMeta(meta map[string]string, root proto.Hash, accounts uint64
 		{"blocks", 32, func(v uint64) { c.Blocks = uint32(v) }},
 		{"txs", 64, func(v uint64) { c.Txs = v }},
 		{"sci_paid", 64, func(v uint64) { c.SciPaid = v }},
-		{"sci_claims", 32, func(v uint64) { c.SciClaims = uint32(v) }},
+		{"sci_claims", consensus.ScienceClaimBits, func(v uint64) { c.SciClaims = consensus.ScienceClaimCount(v) }},
 	} {
 		v, err := strconv.ParseUint(meta[field.key], 10, field.bits)
 		if err != nil {
@@ -399,6 +399,12 @@ func (s *Store) RollbackRecovery(ctx context.Context, tip proto.Hash) (proto.Has
 	}
 	if err := validCheckpoint(&undo.Previous); err != nil {
 		return proto.Hash{}, 0, err
+	}
+	// The undo stores both a typed checkpoint and the public decimal metadata.
+	// Check both before writing any accounts, including the profile's claim width.
+	prior, err := checkpointFromMeta(undo.Meta, undo.Previous.AccountRoot, undo.Previous.Accounts)
+	if err != nil || *prior != undo.Previous {
+		return proto.Hash{}, 0, errors.Join(err, errors.New("durable undo metadata disagrees with checkpoint"))
 	}
 	if len(undo.Nodes) < 1 || len(undo.Nodes) > consensus.LedgerBatch || undo.Nodes[len(undo.Nodes)-1] != tip ||
 		uint64(undo.Previous.Height)+uint64(len(undo.Nodes)) != uint64(current.Height) {

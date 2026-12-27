@@ -58,7 +58,7 @@ func TestObservatorySQLCommitFailureAndRealFork(t *testing.T) {
 	refresh()
 	initial := h.Snapshot().Tip
 	raw := forkFirstFixture(t)[0]
-	x.onShare(t.Context(), raw)
+	x.onFixtureShare(t.Context(), raw)
 	if _, err := s.DB.ExecContext(t.Context(), `CREATE FUNCTION obs_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected commit failure'; END $$;
 	CREATE TRIGGER obs_fail_commit BEFORE UPDATE ON constella_ledger_state FOR EACH ROW EXECUTE FUNCTION obs_fail_commit()`); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestObservatorySQLCommitFailureAndRealFork(t *testing.T) {
 	}
 	reorg := false
 	for _, raw := range forkFirstFixture(t) {
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 		if err := x.finishRecoveryTail(t.Context()); err != nil {
 			t.Fatal(err)
 		}

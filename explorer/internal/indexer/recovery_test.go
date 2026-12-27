@@ -82,7 +82,7 @@ func TestRecoverableIndexerRestartSkipsValidatedHistory(t *testing.T) {
 	x := newRecoveryTestIndexer(t, s)
 	oracle := consensus.NewChain()
 	for _, raw := range replayFixture(t) {
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 		addRecoveryOracle(t, oracle, raw)
 		if err := x.finishRecoveryTail(t.Context()); err != nil {
 			t.Fatal(err)
@@ -119,7 +119,7 @@ func TestRecoverableIndexerRecoversProofAheadOfLedger(t *testing.T) {
 	x := newRecoveryTestIndexer(t, s)
 	oracle := consensus.NewChain()
 	for _, raw := range replayFixture(t) {
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 		addRecoveryOracle(t, oracle, raw)
 	}
 	if x.accounting.Tip().Height != 0 || x.chain.Tip.Height == 0 {
@@ -141,7 +141,7 @@ func TestRecoverableIndexerFailedLedgerCommitResumesExactlyOnce(t *testing.T) {
 	x := newRecoveryTestIndexer(t, s)
 	oracle := consensus.NewChain()
 	raw := replayFixture(t)[0]
-	x.onShare(t.Context(), raw)
+	x.onFixtureShare(t.Context(), raw)
 	addRecoveryOracle(t, oracle, raw)
 	if _, err := s.DB.ExecContext(t.Context(), `CREATE FUNCTION fail_recovery_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected late commit failure'; END $$;
 		CREATE TRIGGER fail_recovery_commit BEFORE UPDATE ON constella_ledger_state FOR EACH ROW EXECUTE FUNCTION fail_recovery_commit()`); err != nil {
@@ -212,7 +212,7 @@ func TestRecoverableIndexerReorgUsesDurableUndo(t *testing.T) {
 		if oracle.Tip.ID != before && oracle.Tip.Msg.Share.Prev != before {
 			reorgs++
 		}
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 		if err := x.finishRecoveryTail(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +232,7 @@ func TestRecoverableIndexerRejectsCorruptAccounts(t *testing.T) {
 	s := indexerMemoryStore(t)
 	x := newRecoveryTestIndexer(t, s)
 	for _, raw := range replayFixture(t) {
-		x.onShare(t.Context(), raw)
+		x.onFixtureShare(t.Context(), raw)
 	}
 	if err := x.finishRecoveryTail(t.Context()); err != nil {
 		t.Fatal(err)

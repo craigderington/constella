@@ -1,4 +1,4 @@
-//go:build protocolv5 && !mainnet && !recoverytestnet
+//go:build protocolv5 && !mainnet && !recoverytestnet && !statev6
 
 package proto
 

@@ -4,6 +4,7 @@
 #ifndef LEDGER_H
 #define LEDGER_H
 #include <stdint.h>
+#include <inttypes.h>
 #include <stddef.h>
 #include "tx.h"
 #include "params.h"
@@ -23,6 +24,18 @@ struct ledger_cache;
 struct ledger_undo;
 struct ledger_disk;
 
+/* Count every appearance in a paid window, including repeats at later
+ * blocks. Keep the original overflow boundary on profiles through v5. */
+#if CONSTELLA_NETWORK == 6
+typedef uint64_t ledger_claims_t;
+#define LEDGER_CLAIMS_MAX UINT64_MAX
+#define LEDGER_CLAIMS_PRI PRIu64
+#else
+typedef uint32_t ledger_claims_t;
+#define LEDGER_CLAIMS_MAX UINT32_MAX
+#define LEDGER_CLAIMS_PRI PRIu32
+#endif
+
 typedef struct {
     acct_t  *a;
     int      n, cap;
@@ -33,7 +46,7 @@ typedef struct {
     uint64_t escrow, txs;
     uint32_t blocks;
     uint64_t sci_paid;
-    uint32_t sci_claims;
+    ledger_claims_t sci_claims;
     struct ledger_cache *cache;
     struct ledger_undo *record; /* non-NULL only while applying one share */
     const ledger_account_io *accounts; /* NULL selects the legacy RAM oracle */
@@ -76,6 +89,9 @@ uint64_t sci_release(uint64_t escrow);
 int      ledger_sci_pay(ledger_t *L, const uint8_t (*owners)[32], const uint64_t *w,
                         int cnt, const uint8_t finder[32]);
 int     ledger_build(ledger_t *L);               /* replay genesis..best tip */
+/* Replay a validated genesis-to-parent branch into a fresh ledger. Takes
+ * ownership of the allocated path on both success and failure. */
+int     ledger_build_path(ledger_t *L, int *path, int n);
 /* Apply only the changed suffix. Failure retains a complete, valid prefix;
  * callers must stop serving until a successful retry. No cache is persisted. */
 int     ledger_sync(ledger_t *L);
@@ -85,6 +101,11 @@ void    ledger_free(ledger_t *L);
 /* Attach only to an empty ledger and a separate experimental state directory.
  * The validated chain must already be open. No existing recovery DB migration. */
 int ledger_disk_open(ledger_t *L, const char *directory, size_t map_bytes);
+#if CONSTELLA_NETWORK == 6
+/* Private validation cursor only. Moves through validated history and may
+ * end on a side branch. The public ledger must remain separate. */
+int ledger_disk_parent(ledger_t *cursor, int parent, uint8_t out[32]);
+#endif
 int ledger_disk_root(ledger_t *L, uint8_t map_root[32], uint8_t checkpoint[32], uint64_t *accounts);
 int ledger_archive_before(ledger_t *,uint32_t before,const char *a,const char *b,int qa,uint64_t byte_budget,const char *snapshot_witness);
 int ledger_snapshot_export(ledger_t *,const char *path,uint64_t byte_budget);

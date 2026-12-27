@@ -481,7 +481,7 @@ static void replay(const char *source) {
     printf("rebuild: seconds=%.6f node_entry_reads=%llu recovered_claims=%d\n",
            (now_ns() - start) / 1e9, (unsigned long long)entry_reads, nscipool);
     char id[65]; hex_enc(id, chain_entry(chain_tip())->id, 32);
-    printf("tip=%s blocks=%u txs=%llu sci_paid=%llu escrow=%llu claims=%u accounts=%d\n",
+    printf("tip=%s blocks=%u txs=%llu sci_paid=%llu escrow=%llu claims=%" LEDGER_CLAIMS_PRI " accounts=%d\n",
            id, L.blocks, (unsigned long long)L.txs, (unsigned long long)L.sci_paid,
            (unsigned long long)L.escrow, L.sci_claims, L.n);
     ledger_free(&L); unlink(path); rmdir(dir);

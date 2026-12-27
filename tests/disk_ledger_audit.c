@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
     char root_hex[65], cp_hex[65], genesis_hex[65], tip_hex[65], net_hex[17];
     hex_enc(root_hex, root, 32); hex_enc(cp_hex, checkpoint, 32); hex_enc(genesis_hex, genesis.id, 32);
     hex_enc(tip_hex, tip.id, 32); hex_enc(net_hex, network, 8);
-    printf("{\"kind\":\"checkpoint\",\"network\":\"%s\",\"genesis\":\"%s\",\"tip\":\"%s\",\"height\":%u,\"accounts\":%llu,\"map_root\":\"%s\",\"checkpoint\":\"%s\",\"escrow\":%llu,\"txs\":%llu,\"science_paid\":%llu,\"blocks\":%u,\"science_claims\":%u}\n",
+    printf("{\"kind\":\"checkpoint\",\"network\":\"%s\",\"genesis\":\"%s\",\"tip\":\"%s\",\"height\":%u,\"accounts\":%llu,\"map_root\":\"%s\",\"checkpoint\":\"%s\",\"escrow\":%llu,\"txs\":%llu,\"science_paid\":%llu,\"blocks\":%u,\"science_claims\":%" LEDGER_CLAIMS_PRI "}\n",
         net_hex, genesis_hex, tip_hex, tip.height, (unsigned long long)accounts, root_hex, cp_hex,
         (unsigned long long)actual.escrow, (unsigned long long)actual.txs, (unsigned long long)actual.sci_paid, actual.blocks, actual.sci_claims);
     for (int i = 0; i < expected.n; i++) {

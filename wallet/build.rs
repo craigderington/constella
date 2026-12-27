@@ -1,10 +1,15 @@
 fn main() {
-    if std::env::var_os("CARGO_FEATURE_MAINNET").is_some()
-        && std::env::var_os("CARGO_FEATURE_RECOVERY_TESTNET").is_some()
+    let statev6 = std::env::var_os("CARGO_FEATURE_STATEV6").is_some();
+    if ["MAINNET", "RECOVERY_TESTNET", "STATEV6"]
+        .iter()
+        .filter(|name| std::env::var_os(format!("CARGO_FEATURE_{name}")).is_some())
+        .count()
+        > 1
     {
-        panic!("Select exactly one wallet network: mainnet or recovery-testnet");
+        panic!("Select exactly one wallet network: mainnet, recovery-testnet or statev6");
     }
     println!("cargo:rerun-if-changed=backend.c");
+    println!("cargo:rerun-if-changed=statev6.c");
     println!("cargo:rerun-if-changed=../src");
     if std::env::var_os("CARGO_FEATURE_EMBEDDED_CORE").is_none() {
         return;
@@ -14,7 +19,9 @@ fn main() {
         .include("../src")
         .define(
             "CONSTELLA_NETWORK",
-            if std::env::var_os("CARGO_FEATURE_MAINNET").is_some() {
+            if statev6 {
+                "6"
+            } else if std::env::var_os("CARGO_FEATURE_MAINNET").is_some() {
                 "4"
             } else if std::env::var_os("CARGO_FEATURE_RECOVERY_TESTNET").is_some() {
                 "5"
@@ -31,6 +38,14 @@ fn main() {
         .flag("-ffunction-sections")
         .flag("-fdata-sections")
         .opt_level_str("s");
+    if statev6 {
+        // Offline interop only. Exclude the keyfile, resolver and networking backends.
+        for source in ["blake2b", "share", "tx", "util", "vendor/monocypher"] {
+            build.file(format!("../src/{source}.c"));
+        }
+        build.file("statev6.c").compile("constella_wallet_core");
+        return;
+    }
     for source in [
         "blake2b",
         "bn",

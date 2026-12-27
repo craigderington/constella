@@ -29,8 +29,8 @@ const (
 	MaxFuture    = 7200
 	KMax         = 1 << 40
 
-	ShareHdr  = 116
-	ShareSize = 124
+	ShareHdr  = 116 + parentStateBytes
+	ShareSize = ShareHdr + 8
 	MaxTx     = 16
 	TxSize    = 152
 	FrameHdr  = 7
@@ -179,7 +179,8 @@ type Share struct {
 	Miner           Hash
 	Bits, Rsv       uint16
 	TxRoot          Hash
-	K               uint64
+	parentField
+	K uint64
 }
 
 func (s *Share) Bytes() []byte {
@@ -193,7 +194,8 @@ func (s *Share) Bytes() []byte {
 	le.PutUint16(b[80:], s.Bits)
 	le.PutUint16(b[82:], s.Rsv)
 	copy(b[84:], s.TxRoot[:])
-	le.PutUint64(b[116:], s.K)
+	s.writeParent(b[116:ShareHdr])
+	le.PutUint64(b[ShareHdr:], s.K)
 	return b
 }
 
@@ -205,7 +207,8 @@ func ParseShare(b []byte) (s Share) {
 	copy(s.Miner[:], b[48:80])
 	s.Bits, s.Rsv = le.Uint16(b[80:]), le.Uint16(b[82:])
 	copy(s.TxRoot[:], b[84:116])
-	s.K = le.Uint64(b[116:])
+	s.readParent(b[116:ShareHdr])
+	s.K = le.Uint64(b[ShareHdr:])
 	return
 }
 
@@ -245,12 +248,12 @@ func ChainIDHex() string {
 	return hex.EncodeToString(id[:])
 }
 
-// NetworkName is derived from BlockK — the one constant that distinguishes
-// testnet (quintuplet blocks, BLOCK_K=5) from mainnet (sextuplet blocks,
-// BLOCK_K=6) — so it can never drift independently of the consensus
-// parameters it describes. If BlockK is ever changed to mainnet's value,
-// this flips on its own.
+// NetworkName keeps the offline development profile separate even when it
+// shares the sextuplet threshold with a mainnet profile.
 func NetworkName() string {
+	if ShareVersion == 6 {
+		return "statev6"
+	}
 	if BlockK == 6 {
 		return "mainnet"
 	}

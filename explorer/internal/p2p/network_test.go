@@ -17,7 +17,13 @@ import (
 // genesis, transaction domains, transcript layout and keyed BLAKE2b inputs.
 func networkVector(t *testing.T) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile("../../../tests/fixtures/network-profiles.json")
+	// Keep offline development vectors separate from the six-profile lab,
+	// which checks the entire legacy fixture for exact equality.
+	filename := "network-profiles.json"
+	if proto.NetworkHeader == "network_state_v6.h" {
+		filename = "network-state-v6.json"
+	}
+	raw, err := os.ReadFile("../../../tests/fixtures/" + filename)
 	if err != nil {
 		t.Fatal(err)
 	}

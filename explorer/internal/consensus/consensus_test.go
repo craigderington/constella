@@ -122,6 +122,11 @@ func TestOrphanPayloadMustMatchHeaderCommitment(t *testing.T) {
 		s.Prev[i] = 0xa5
 	}
 
+	if proto.ShareVersion == 6 {
+		header := s.Bytes()
+		header[116] = 1 // opaque nonzero parent state until the parent arrives
+		s = proto.ParseShare(header)
+	}
 	if proto.ShareVersion >= 4 {
 		for s.K = 0; s.K < 1000000 && TupleLen(Candidate(&s)) < proto.ShareK; s.K++ {
 		}
@@ -130,6 +135,8 @@ func TestOrphanPayloadMustMatchHeaderCommitment(t *testing.T) {
 		}
 	}
 	invalid := &proto.Msg{Share: s, Txs: []proto.Tx{{}}, Raw: make([]byte, proto.ShareSize+4+proto.TxSize)}
+	copy(invalid.Raw, s.Bytes())
+	invalid.Raw[proto.ShareSize]=1
 	if _, _, err := c.AddAt(invalid, 0); err != ErrInvalid {
 		t.Fatalf("uncommitted orphan payload returned %v, want ErrInvalid", err)
 	}
@@ -137,7 +144,7 @@ func TestOrphanPayloadMustMatchHeaderCommitment(t *testing.T) {
 		t.Fatalf("invalid orphan payload was retained: count=%d", got)
 	}
 
-	valid := &proto.Msg{Share: s, Raw: make([]byte, proto.ShareSize+4)}
+	valid := &proto.Msg{Share: s, Raw: append(s.Bytes(), 0, 0, 0, 0)}
 	if _, missing, err := c.AddAt(valid, 0); err != nil || missing == nil {
 		t.Fatalf("valid orphan returned missing=%v err=%v", missing, err)
 	}

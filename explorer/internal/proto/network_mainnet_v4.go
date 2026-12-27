@@ -1,4 +1,4 @@
-//go:build mainnet && !protocolv5
+//go:build mainnet && !protocolv5 && !statev6
 
 package proto
 

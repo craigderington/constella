@@ -40,12 +40,20 @@
     {
       "id": 6,
       "name": "parent_state_commitment_development_network",
-      "status": "pending"
+      "status": "passed",
+      "scope": "Offline AMD64 development network only, 2026-12-27",
+      "implemented": "Distinct statev6 profile. C and Go verify fork-specific parent state, reject foreign networks and agree on signed wallet fixtures. Checked 64-bit science accounting with undo and restart. PostgreSQL and LMDB agree on the fixed fork checkpoint.",
+      "limitations": "Full branch replay is a correctness reference. Bounded incremental production validation, native qualification, final activation rules and release approval remain open.",
+      "design": "docs/state-v6-development.md",
+      "evidence": "release/local/state-v6-20261227/SHA256SUMS"
     },
     {
       "id": 7,
       "name": "ten_year_capacity_and_native_fault_qualification",
-      "status": "pending"
+      "status": "pending",
+      "progress": "Local v6 warm extensions are incremental in C and Go. C and Go agreed on both synthetic 768-deep fork checkpoints. Separate clean-container SQL recovery and native snapshot verification passed. Synthetic one-million-account load and smaller mixed writes remain component tests. Full service budgets, fork replay costs, retention, native platforms and independent off-host recovery remain open.",
+      "design": "docs/mainnet-dec27-validation.md",
+      "evidence": "release/local/m7-dev-20261227/SHA256SUMS"
     },
     {
       "id": 8,
@@ -55,11 +63,11 @@
   ],
   "qualification_scope": "Local AMD64 offline C/SQL state and lifecycle integration. Snapshots, pruning and partition migration pass finite real-proof/synthetic fault tests. No public/default backend activation, ten-year capacity, native ARM, Lightsail or offhost archive qualification.",
   "evidence": "release/local/ten-year-storage-20261204/integration-summary.json",
-  "last_updated": "2026-12-04",
+  "last_updated": "2026-12-27",
   "foundation_evidence": "release/local/ten-year-storage-20261203/foundation-qualification/final-summary.json",
-  "remaining_numeric_gate": "Widen uint32 science-claim totals in the new protocol; current isolated v5 replay preserves old overflow semantics.",
   "sql_integration": "docs/authenticated-sql-integration.md",
   "sql_evidence": "release/local/ten-year-storage-20261204/explorer-sql/summary.json",
   "lifecycle_design": "docs/storage-lifecycle.md",
-  "lifecycle_evidence": "release/local/storage-lifecycle-20261204/summary.json"
+  "lifecycle_evidence": "release/local/storage-lifecycle-20261204/summary.json",
+  "science_claims": "Development v6 widens science claims to 64 bits. Legacy networks retain existing 32-bit accounting. Repeat boundary checks on the final release."
 }

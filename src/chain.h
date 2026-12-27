@@ -1,6 +1,6 @@
 /* Sharechain: every share points at the previous share (P2Pool-style).
  * Fork choice: most cumulative work, ties broken by lowest id.
- * Wire/disk message: share (124) | u16 ntx | ntx * tx (152)
+ * Wire/disk message: share (SHARE_SIZE) | u16 ntx | ntx * tx (152)
  *                              | u16 nsci | nsci * claim (12). */
 #ifndef CHAIN_H
 #define CHAIN_H
@@ -29,6 +29,12 @@ enum { CH_TIP, CH_ACCEPT, CH_DUP, CH_ORPHAN, CH_INVALID, CH_ERROR };
 typedef void (*accept_fn)(int idx, int is_tip);
 
 int            chain_init(const char *datadir, accept_fn cb);
+#if SHARE_VERSION == 6
+int chain_parent_checkpoint(int parent, uint8_t out[32]);
+#if CONSTELLA_RECOVERY && CONSTELLA_STATE_LEDGER
+void chain_close_validation_cursor(void);
+#endif
+#endif
 int            chain_submit(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t now);
 /* Return encoded length, or 0 without writing on invalid input/short capacity. */
 size_t         chain_msg(int idx, uint8_t *out, size_t cap);

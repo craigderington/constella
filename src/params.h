@@ -23,6 +23,8 @@
 #include "network_mainnet_v5.h"
 #elif CONSTELLA_NETWORK == 5
 #include "network_testnet_recovery_1.h"
+#elif CONSTELLA_NETWORK == 6
+#include "network_state_v6.h"
 #else
 #error "unknown CONSTELLA_NETWORK"
 #endif

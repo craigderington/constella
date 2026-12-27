@@ -215,10 +215,7 @@ func (u *LedgerUpdate) apply(n *Node) {
 			}
 		}
 	}
-	if uint64(l.SciClaims)+uint64(len(owners)) > uint64(^uint32(0)) {
-		panic("ledger science claim count overflow")
-	}
-	l.SciClaims += uint32(len(owners))
+	l.countScienceClaims(len(owners))
 	if len(owners) > 0 {
 		if release := SciRelease(l.Escrow); release > 0 {
 			if ^uint64(0)-l.SciPaid < release {

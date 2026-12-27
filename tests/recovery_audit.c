@@ -37,7 +37,7 @@ static void report(ledger_t *ledger, double elapsed, int imported) {
     struct rusage usage; assert(!getrusage(RUSAGE_SELF, &usage));
     printf("{\"seconds\":%.6f,\"max_rss_kib\":%ld,\"proofs_validated\":%" PRIu64 ",\"records_read\":%d,\"state\":{\"genesis\":\"", elapsed, usage.ru_maxrss, proofs, imported);
     hex(genesis.id); printf("\",\"tip\":\""); hex(tip.id);
-    printf("\",\"height\":%u,\"known\":%d,\"escrow\":%" PRIu64 ",\"blocks\":%u,\"txs\":%" PRIu64 ",\"sci_paid\":%" PRIu64 ",\"sci_claims\":%u,\"accounts\":[",
+    printf("\",\"height\":%u,\"known\":%d,\"escrow\":%" PRIu64 ",\"blocks\":%u,\"txs\":%" PRIu64 ",\"sci_paid\":%" PRIu64 ",\"sci_claims\":%" LEDGER_CLAIMS_PRI ",\"accounts\":[",
            tip.height, chain_count()-1, ledger->escrow, ledger->blocks, ledger->txs, ledger->sci_paid, ledger->sci_claims);
     acct_t *sorted = ledger->n ? malloc((size_t)ledger->n * sizeof *sorted) : NULL;
     assert(!ledger->n || sorted);

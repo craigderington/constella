@@ -14,41 +14,53 @@ use std::{
 use zeroize::Zeroizing;
 #[cfg(all(feature = "mainnet", feature = "recovery-testnet"))]
 compile_error!("Select exactly one wallet network: mainnet or recovery-testnet");
-#[cfg(not(any(feature = "recovery-testnet", feature = "mainnet")))]
+#[cfg(not(any(feature = "recovery-testnet", feature = "mainnet", feature = "statev6")))]
 pub const CHAIN: &str = "2094b0868a27b032";
 #[cfg(all(feature = "recovery-testnet", not(feature = "mainnet")))]
 pub const CHAIN: &str = "743c9132822e62ea";
 #[cfg(feature = "mainnet")]
 pub const CHAIN: &str = "c3a06d881699acdf";
-pub const NETWORK: &str = if cfg!(feature = "mainnet") {
+#[cfg(feature = "statev6")]
+pub const CHAIN: &str = "36f50d32d358c7c1";
+#[cfg(feature = "statev6")]
+pub const GENESIS_ID: &str = "4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb";
+pub const NETWORK: &str = if cfg!(feature = "statev6") {
+    "statev6"
+} else if cfg!(feature = "mainnet") {
     "mainnet-v5"
 } else if cfg!(feature = "recovery-testnet") {
     "testnet-recovery-1"
 } else {
     "testnet-v5"
 };
-pub const KEY_PATH: &str = if cfg!(feature = "mainnet") {
+pub const KEY_PATH: &str = if cfg!(feature = "statev6") {
+    ".constella-state-v6-dev/wallet.key"
+} else if cfg!(feature = "mainnet") {
     ".constella-mainnet-v5/wallet.key"
 } else if cfg!(feature = "recovery-testnet") {
     ".constella-testnet-recovery-1/wallet.key"
 } else {
     ".constella-testnet-v5/wallet.key"
 };
-pub const STATE_PATH: &str = if cfg!(feature = "mainnet") {
+pub const STATE_PATH: &str = if cfg!(feature = "statev6") {
+    ".local/share/constella-wallet-statev6"
+} else if cfg!(feature = "mainnet") {
     ".local/share/constella-wallet-mainnet-v5"
 } else if cfg!(feature = "recovery-testnet") {
     ".local/share/constella-wallet-recovery-1"
 } else {
     ".local/share/constella-wallet-v5"
 };
-pub const MINING_STATE_PATH: &str = if cfg!(feature = "mainnet") {
+pub const MINING_STATE_PATH: &str = if cfg!(feature = "statev6") {
+    ".local/share/constella-wallet-mining-statev6"
+} else if cfg!(feature = "mainnet") {
     ".local/share/constella-wallet-mining-mainnet-v5"
 } else if cfg!(feature = "recovery-testnet") {
     ".local/share/constella-wallet-mining-recovery-1"
 } else {
     ".local/share/constella-wallet-mining-v5"
 };
-pub const DEFAULT_PEER: &str = if cfg!(feature = "mainnet") {
+pub const DEFAULT_PEER: &str = if cfg!(any(feature = "mainnet", feature = "statev6")) {
     ""
 } else if cfg!(feature = "recovery-testnet") {
     "explorer.catasterism.xyz:7044"
@@ -56,17 +68,25 @@ pub const DEFAULT_PEER: &str = if cfg!(feature = "mainnet") {
     "explorer.catasterism.xyz:7043"
 };
 // Enable history explicitly after Craig switches the public Explorer endpoint.
-pub const DEFAULT_EXPLORER: &str = if cfg!(any(feature = "recovery-testnet", feature = "mainnet")) {
+pub const DEFAULT_EXPLORER: &str = if cfg!(any(
+    feature = "recovery-testnet",
+    feature = "mainnet",
+    feature = "statev6"
+)) {
     ""
 } else {
     "https://explorer.catasterism.xyz"
 };
-pub const COIN_LABEL: &str = if cfg!(feature = "mainnet") {
+pub const COIN_LABEL: &str = if cfg!(feature = "statev6") {
+    "offline development fixtures"
+} else if cfg!(feature = "mainnet") {
     "mainnet coins (prelaunch candidate; unaudited)"
 } else {
     "testnet coins"
 };
-pub const DESCRIPTION: &str = if cfg!(feature = "mainnet") {
+pub const DESCRIPTION: &str = if cfg!(feature = "statev6") {
+    "Constella statev6 offline development wallet — profile and synthetic fixtures only"
+} else if cfg!(feature = "mainnet") {
     "Constella mainnet wallet candidate — unaudited; explicit node required"
 } else {
     "Constella testnet wallet — no Docker or local miner required"
