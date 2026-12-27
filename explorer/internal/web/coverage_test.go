@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/craigderington/constella/explorer/internal/proto"
 	"github.com/craigderington/constella/explorer/internal/store"
 	"github.com/lib/pq"
 )
 
-func TestArchivedCoverageKeepsCurrentBalanceAndNeverReportsMissing(t *testing.T) {
+func isolatedStore(t *testing.T) *store.Store {
+	t.Helper()
 	dsn := os.Getenv("EXPLORER_TEST_DB")
 	if dsn == "" {
 		t.Skip("disposable SQL fixture not selected")
@@ -24,12 +26,14 @@ func TestArchivedCoverageKeepsCurrentBalanceAndNeverReportsMissing(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(func() { admin.Close() })
 	name := fmt.Sprintf("constella_web_cold_%x", time.Now().UnixNano())
 	if _, err := admin.ExecContext(t.Context(), `CREATE SCHEMA `+pq.QuoteIdentifier(name)); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.ExecContext(context.Background(), `DROP SCHEMA `+pq.QuoteIdentifier(name)+` CASCADE`)
+	t.Cleanup(func() {
+		admin.ExecContext(context.Background(), `DROP SCHEMA `+pq.QuoteIdentifier(name)+` CASCADE`)
+	})
 	var privateDSN string
 	if strings.Contains(dsn, "://") {
 		privateDSN = dsn + "&search_path=" + name
@@ -40,7 +44,49 @@ func TestArchivedCoverageKeepsCurrentBalanceAndNeverReportsMissing(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.DB.Close()
+	t.Cleanup(func() { st.DB.Close() })
+	return st
+}
+
+func TestStatsAndBlocksIdentifyCompiledChainAtEmptyGenesis(t *testing.T) {
+	routes := New(isolatedStore(t)).Routes()
+	genesis := proto.Genesis()
+	for _, path := range []string{"/api/stats", "/api/blocks"} {
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || !json.Valid(w.Body.Bytes()) ||
+			w.Header().Get("X-Constella-Chain-ID") != proto.ChainIDHex() ||
+			w.Header().Get("X-Constella-Genesis") != fmt.Sprintf("%x", genesis.ID()) {
+			t.Fatalf("%s: %d %v %s", path, w.Code, w.Header(), w.Body.String())
+		}
+		if path == "/api/blocks" && strings.TrimSpace(w.Body.String()) != "[]" {
+			t.Fatalf("unexpected blocks: %s", w.Body.String())
+		}
+	}
+}
+
+func TestPartialRefreshCannotMixNetworks(t *testing.T) {
+	routes := New(isolatedStore(t)).Routes()
+	for _, partial := range []string{"1", "2"} {
+		for _, chain := range []string{proto.ChainIDHex(), "foreign", ""} {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.Header.Set("X-Partial", partial)
+			r.Header.Set("X-Constella-Chain-ID", chain)
+			w := httptest.NewRecorder()
+			routes.ServeHTTP(w, r)
+			want := 200
+			if chain == "foreign" || (chain == "" && proto.NetworkName() == "mainnet") {
+				want = 409
+			}
+			if w.Code != want || w.Header().Get("X-Constella-Chain-ID") != proto.ChainIDHex() {
+				t.Fatalf("partial=%s chain=%q: %d %v", partial, chain, w.Code, w.Header())
+			}
+		}
+	}
+}
+
+func TestArchivedCoverageKeepsCurrentBalanceAndNeverReportsMissing(t *testing.T) {
+	st := isolatedStore(t)
 	if _, err := st.DB.ExecContext(t.Context(), `CREATE TABLE constella_history_layout(id BOOLEAN); CREATE TABLE constella_history_ranges(low BIGINT,high BIGINT,state TEXT,manifest TEXT,copy_a TEXT,copy_b TEXT); INSERT INTO constella_history_ranges VALUES(0,128,'cold','pinned-manifest','/private/copy-a','/private/copy-b')`); err != nil {
 		t.Fatal(err)
 	}

@@ -15,13 +15,20 @@
   updateCheckAge();
   setInterval(updateCheckAge, 1000);
   if (!document.querySelector('[data-live]')) return;
+  const chain = document.querySelector('.net-id code').textContent;
   document.documentElement.classList.add('armed');
   let refreshing = false;
   setInterval(async () => {
     if (refreshing || document.hidden || document.activeElement?.name === 'q') return;
     refreshing = true;
     try {
-      const r = await fetch(location.href, { headers: { 'X-Partial': '2' }, cache: 'no-store' });
+      const r = await fetch(location.href, {
+        headers: { 'X-Partial': '2', 'X-Constella-Chain-ID': chain }, cache: 'no-store'
+      });
+      if (r.status === 409 || (r.ok && r.headers.get('X-Constella-Chain-ID') !== chain)) {
+        document.getElementById('ledger-status').textContent = 'Network changed. Reload the Explorer.';
+        return;
+      }
       if (!r.ok) return;
       const fresh = new DOMParser().parseFromString(await r.text(), 'text/html');
       const ids = ['live', 'ledger-status', 'peer-status'];

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/craigderington/constella/explorer/internal/observatory"
+	"github.com/craigderington/constella/explorer/internal/proto"
 	"github.com/craigderington/constella/explorer/internal/store"
 )
 
@@ -47,17 +48,30 @@ func (s *Server) Routes() http.Handler {
 	m.HandleFunc("GET /address/{addr}", s.address)
 	m.HandleFunc("GET /records", s.records)
 	m.HandleFunc("GET /search", s.search)
-	m.HandleFunc("GET /api/stats", s.apiStats)
+	m.HandleFunc("GET /api/stats", withChainIdentity(s.apiStats))
 	m.HandleFunc("GET /observatory", s.observatoryPage)
 	m.HandleFunc("GET /api/observatory/snapshot", s.observatorySnapshot)
 	m.HandleFunc("GET /api/observatory/events", s.observatoryEvents)
-	m.HandleFunc("GET /api/blocks", s.apiBlocks)
+	m.HandleFunc("GET /api/blocks", withChainIdentity(s.apiBlocks))
 	m.HandleFunc("GET /api/share/{id}", s.apiShare)
 	m.HandleFunc("GET /api/address/{addr}", s.apiAddress)
 	m.HandleFunc("GET /api/coverage", s.apiCoverage)
 	m.HandleFunc("GET /healthz", s.healthz)
 	m.HandleFunc("GET /assets/{version}/{name}", s.ui.asset)
 	return m
+}
+
+// Let Stats verify each response independently, including an empty block list
+// during cutover. Never derive these identifiers from the database or proxy.
+func withChainIdentity(next http.HandlerFunc) http.HandlerFunc {
+	genesis := proto.Genesis()
+	id := genesis.ID()
+	genesisHex, chain := hex.EncodeToString(id[:]), proto.ChainIDHex()
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Constella-Chain-ID", chain)
+		w.Header().Set("X-Constella-Genesis", genesisHex)
+		next(w, r)
+	}
 }
 
 func (s *Server) apiCoverage(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +162,17 @@ type page struct {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, title string, data any, code int) {
+	// The network band sits outside the refreshed regions. A testnet tab
+	// opened before hostname reuse must never insert mainnet rows under it.
+	if partial := r.Header.Get("X-Partial"); partial == "1" || partial == "2" {
+		chain := r.Header.Get("X-Constella-Chain-ID")
+		w.Header().Set("X-Constella-Chain-ID", proto.ChainIDHex())
+		if chain != proto.ChainIDHex() && (chain != "" || proto.NetworkName() == "mainnet") {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "Network changed. Reload the Explorer.", http.StatusConflict)
+			return
+		}
+	}
 	st, err := s.stats(r.Context())
 	if err != nil {
 		http.Error(w, "database unavailable: "+err.Error(), http.StatusServiceUnavailable)

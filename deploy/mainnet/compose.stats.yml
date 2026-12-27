@@ -1,0 +1,123 @@
+# Merge with compose.yml and compose.observatory.yml only after release review.
+# This new database must start empty. Never attach recovery volumes or credentials.
+x-stats-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  read_only: true
+  pull_policy: never
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ['/tmp:size=16m,mode=1777']
+  pids_limit: 128
+  logging: {driver: json-file, options: {max-size: 10m, max-file: '3'}}
+x-stats-env: &env
+  LOCO_ENV: production
+  HOST: https://stats.catasterism.xyz
+  DATABASE_URL: postgres://stats:${MAINNET_STATS_PASSWORD:?new separate hex password}@stats-db:5432/stats_mainnet
+  DB_AUTO_MIGRATE: 'false'
+  DB_MAX_CONNECTIONS: '4'
+  DB_CONNECT_TIMEOUT: '5000'
+  EXPLORER_URL: http://explorer:3071
+  MAINNET_CHAIN_ID: '${MAINNET_CHAIN_ID:?set frozen chain ID}'
+  MAINNET_GENESIS_ID: '${MAINNET_GENESIS_ID:?set frozen genesis ID}'
+  COMPANION_ALERT_EMAIL: '${COMPANION_ALERT_EMAIL:?set tested alert address}'
+  MAILGUN_API_KEY: ''
+  MAILGUN_DOMAIN: ''
+  TOKIO_WORKER_THREADS: '2'
+x-stats-process: &process
+  <<: *runtime
+  image: ${MAINNET_STATS_IMAGE:?set exact frozen Stats image ID}
+  environment: *env
+  cpus: 0.10
+  mem_limit: 112m
+  memswap_limit: 112m
+  networks: [stats-data]
+  healthcheck: {disable: true}
+services:
+  explorer:
+    networks: [stats-poll]
+  stats-db:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    pull_policy: never
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: '3'}}
+    mem_limit: 240m
+    memswap_limit: 240m
+    pids_limit: 64
+    cpus: 0.15
+    command: [postgres, -c, max_connections=24, -c, shared_buffers=32MB]
+    environment:
+      POSTGRES_USER: stats
+      POSTGRES_DB: stats_mainnet
+      POSTGRES_PASSWORD: '${MAINNET_STATS_PASSWORD:?new separate hex password}'
+    volumes: [stats-pgdata:/var/lib/postgresql/data]
+    networks: [stats-data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U stats -d stats_mainnet]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  stats-migrate:
+    <<: *process
+    restart: 'no'
+    command: [db, migrate]
+    depends_on:
+      stats-db: {condition: service_healthy}
+  stats-app:
+    <<: *process
+    command: [start]
+    networks:
+      stats-data: {}
+      stats-edge: {aliases: [app]}
+    depends_on:
+      stats-migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:5150/_ping]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+  stats-scheduler:
+    <<: *process
+    command: [scheduler]
+    deploy: {replicas: 1}
+    environment:
+      <<: *env
+      MAILGUN_API_KEY: '${MAILGUN_API_KEY:?set scheduler mail credential}'
+      MAILGUN_DOMAIN: '${MAILGUN_DOMAIN:?set scheduler domain}'
+      MAILGUN_FROM: '${MAILGUN_FROM:-}'
+      MAILGUN_API_BASE_URL: '${MAILGUN_API_BASE_URL:-https://api.mailgun.net}'
+    networks: [stats-data, stats-poll, stats-mail]
+    depends_on:
+      explorer: {condition: service_started}
+      stats-migrate: {condition: service_completed_successfully}
+  stats-proxy:
+    <<: *runtime
+    image: httpd:2.4-alpine@sha256:3440c39d8d6f54fa9ad2549e5a60c19ddd435faadc29c1ad28aa795f71888889
+    user: '82:82'
+    environment: {SERVER_NAME: stats.catasterism.xyz}
+    cpus: 0.05
+    mem_limit: 112m
+    memswap_limit: 112m
+    ports: ['127.0.0.1:8089:8080']
+    volumes:
+      - ${MAINNET_STATS_APACHE:?absolute frozen apache directory}/httpd.conf:/usr/local/apache2/conf/httpd.conf:ro
+      - ${MAINNET_STATS_APACHE:?absolute frozen apache directory}/rules.conf:/usr/local/apache2/conf/rules.conf:ro
+      - ${MAINNET_STATS_APACHE:?absolute frozen apache directory}/robots.txt:/usr/local/apache2/static/robots.txt:ro
+    networks: [stats-edge]
+    depends_on:
+      stats-app: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null --header "Host: stats.catasterism.xyz" -U proxy-healthcheck http://127.0.0.1:8080/robots.txt']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+networks:
+  stats-poll: {internal: true}
+  stats-data: {internal: true}
+  stats-edge: {}
+  stats-mail: {}
+volumes:
+  stats-pgdata: {}

@@ -2,6 +2,7 @@
 import datetime as dt
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,7 +20,8 @@ class Gates(unittest.TestCase):
         tip = 'ab' * 32 if height else network['genesis_id']
         public = {'meta': {'network': 'mainnet', 'chain_id': network['chain_id'], 'tip': tip, 'height': str(height),
                           'peer': 'true', 'check': 'ok', 'check_count': '1' if height else '0',
-                          'check_total': '1' if height else '0', 'updated_at': now.isoformat(), 'check_at': now.isoformat()}}
+                          'check_height': str(height), 'check_total': '1' if height else '0',
+                          'updated_at': now.isoformat(), 'check_at': now.isoformat()}}
         if not height:
             public['meta'].update(check_height='0', escrow='0', txs='0', sci_paid='0', sci_claims='0', blocks='0')
         local = {'chain_id': network['chain_id'], 'tip': tip, 'height': height,
@@ -28,6 +30,23 @@ class Gates(unittest.TestCase):
 
     def test_fresh_full_checkpoint(self):
         self.assertTrue(miner.checkpoint_ok(*self.checkpoint()))
+
+    def test_followers_need_exact_full_post_genesis_check(self):
+        for height in ('0', '41', '43', 42, None):
+            args = self.checkpoint()
+            args[0]['meta']['check_height'] = height
+            self.assertFalse(miner.checkpoint_ok(*args))
+        for count in ('0', '+1', '01', True, 1.5):
+            args = self.checkpoint()
+            args[0]['meta'].update(check_total=count, check_count=count)
+            self.assertFalse(miner.checkpoint_ok(*args))
+        args = self.checkpoint()
+        args[0]['meta']['tip'] = args[1]['tip'] = args[2]['genesis_id']
+        self.assertFalse(miner.checkpoint_ok(*args))
+        for value in (None, '-1', str(2**64), True):
+            args = self.checkpoint()
+            args[1]['accounts']['aa'*32]['nonce'] = value
+            self.assertFalse(miner.checkpoint_ok(*args))
 
     def test_network_tip_partial_stale_and_future_refuse(self):
         for key, value in [('network','testnet'), ('chain_id','743c9132822e62ea'), ('tip','cd'*32),
@@ -75,6 +94,8 @@ class Gates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / 'synthetic.json'
             for hold, start, message in [('queued', 4102444800, 'launch hold'),
+                                         ('', 1795996800, 'wrong genesis time for January target'),
+                                         ('', 1798761600, 'requalify after any identity change'),
                                          ('', 4102444800, 'genesis time'), ('', 1, 'wrong genesis')]:
                 manifest.write_text(json.dumps(dict(network, launch_hold=hold, genesis_time=start)))
                 result = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',
@@ -101,6 +122,74 @@ class Gates(unittest.TestCase):
                 '--expected-image', 'sha256:'+'a'*64], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('wrong profile', result.stderr)
+
+
+class LinuxCommissioning(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Compose only renders a local template. No daemon or real .env is needed.
+        cls.network = json.loads((ROOT / 'release/mainnet-candidate.json').read_text())
+        env = dict(PATH=os.environ['PATH'], HOME=os.environ.get('HOME', '/tmp'),
+                   MAINNET_NODE_IMAGE='sha256:' + 'a'*64, MAINNET_TEMP_IMAGE='sha256:' + 'b'*64,
+                   MAINNET_MINING_ADDRESS='c'*64, MAINNET_PEERS=','.join(cls.network['bootstrap']),
+                   MAINNET_SENSOR_NAME='coretemp')
+        cls.config = json.loads(subprocess.check_output([
+            'docker', 'compose', '--env-file', '/dev/null', '-f',
+            str(ROOT / 'deploy/mainnet/compose.miner.yml'), 'config', '--format', 'json'], env=env))
+
+    def pair(self):
+        def container(service):
+            spec = self.config['services'][service]
+            return {
+                'Config': {'Labels': {'com.docker.compose.project': self.config['name'],
+                                      'com.docker.compose.service': service},
+                           'Env': [k + '=' + v for k, v in spec['environment'].items()]},
+                'State': {'Running': True, 'OOMKilled': False}, 'Image': spec['image'],
+                'HostConfig': {'NetworkMode': spec.get('network_mode'), 'RestartPolicy': {'Name': spec['restart']},
+                               'Memory': int(spec['mem_limit']), 'NanoCpus': int(float(spec['cpus']) * 1e9),
+                               'ReadonlyRootfs': spec['read_only']},
+                'Mounts': [{'Destination': v['target'], 'Type': v['type'], 'RW': not v.get('read_only'),
+                            'Name': self.config['volumes'][v['source']]['name']} for v in spec['volumes']],
+            }
+        node = container('node')
+        [port] = self.config['services']['node']['ports']
+        node['NetworkSettings'] = {'Ports': {str(port['target']) + '/' + port['protocol']:
+                                             [{'HostIp': port['host_ip'], 'HostPort': port['published']}]}}
+        return node, container('temperature')
+
+    def test_rendered_pair(self):
+        miner.check_commissioning(self.config, self.network, *self.pair())
+
+    def test_runtime_drift_refuses_release(self):
+        for alter in (
+            lambda n, h: n['Config']['Env'].append('CONSTELLA_ADDR=' + 'd'*64),
+            lambda n, h: n['Config']['Env'].append('CONSTELLA_DUTY=100'),
+            lambda n, h: n['HostConfig']['RestartPolicy'].update(Name='always'),
+            lambda n, h: n['HostConfig'].update(Memory=0),
+            lambda n, h: n['Config']['Labels'].update({'org.constella.chain': '743c9132822e62ea'}),
+            lambda n, h: n['Config']['Labels'].update({'org.constella.release-approved': 'false'}),
+            lambda n, h: n['Config']['Labels'].update({'org.constella.profile': 'mainnet-v5-candidate'}),
+            lambda n, h: n['NetworkSettings']['Ports']['7045/tcp'].append({'HostIp': '::', 'HostPort': '7045'}),
+            lambda n, h: n['Mounts'][0].update(Name='testnet'),
+            lambda n, h: h.update(Image='sha256:' + 'd'*64),
+            lambda n, h: h['State'].update(Running=False),
+            lambda n, h: h['HostConfig'].update(NetworkMode='host'),
+            lambda n, h: h['Config']['Env'].append('SOURCE_FILE=/tmp/override'),
+            lambda n, h: h['Mounts'][0].update(RW=False),
+        ):
+            pair = self.pair()
+            alter(*pair)
+            with self.subTest(edit=alter.__code__.co_firstlineno), self.assertRaises(ValueError):
+                miner.check_commissioning(self.config, self.network, *pair)
+
+    def test_unapproved_peers_and_inherited_duty_refused_even_when_running_as_configured(self):
+        for key, value in [('CONSTELLA_PEERS', 'example.invalid:7045'), ('CONSTELLA_DUTY', '100')]:
+            config = json.loads(json.dumps(self.config))
+            config['services']['node']['environment'][key] = value
+            node, helper = self.pair()
+            node['Config']['Env'].append(key + '=' + value)
+            with self.assertRaises(ValueError):
+                miner.check_commissioning(config, self.network, node, helper)
 
 
 if __name__ == '__main__': unittest.main()

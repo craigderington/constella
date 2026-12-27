@@ -2,6 +2,7 @@
   'use strict';
   const root = document.querySelector('.observatory');
   if (!root) return;
+  const chain = document.querySelector('.net-id code').textContent;
   const el = id => document.getElementById(`obs-${id}`);
   const canvas = el('canvas'), ctx = canvas.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -28,6 +29,7 @@
     return [...pairs.values()];
   }
   function updateStatus() {
+    if (root.dataset.state === 'network-changed') return;
     if (!state) return;
     if (peerMode) {
       const telemetry=state.telemetry, age=(Date.now()-Date.parse(telemetry.receiver_at))/1000;
@@ -50,6 +52,12 @@
     text(el('freshness'), Number.isFinite(age) ? `Observer heartbeat ${Math.max(0, Math.floor(age))}s ago. ${state.proofs.length} of at most ${state.window} recent proofs shown.` : 'Waiting for an observer heartbeat.');
   }
   function render(s, event) {
+    if (s.chain !== chain || root.dataset.state === 'network-changed') {
+      stream?.close();
+      root.dataset.state = 'network-changed';
+      text(el('status'), 'Network changed. Reload the Observatory.');
+      return;
+    }
     if (state) {
       const [boot, seq] = s.cursor.split(':'), [oldBoot, oldSeq] = state.cursor.split(':');
       if (boot === oldBoot && BigInt(seq) < BigInt(oldSeq)) return;
@@ -226,6 +234,7 @@
       const response=await fetch('/api/observatory/snapshot',{cache:'no-store'});
       if(!response.ok)throw Error('Observer unavailable');
       const initial=await response.json(); if(hidden)return; stream?.close(); render(initial);
+      if (root.dataset.state === 'network-changed') return;
       stream=new EventSource(`/api/observatory/events?after=${encodeURIComponent(initial.cursor)}`);
       stream.onopen=()=>{streamConnected=true;receivedAt=Date.now();updateStatus();};
       stream.onerror=()=>{

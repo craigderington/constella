@@ -1,0 +1,6 @@
+# Merge with compose.yml. Use the same frozen Explorer and its independent
+# read-only projection of canonical rows. No second database or host port.
+services:
+  explorer:
+    environment:
+      EXPLORER_OBSERVATORY: '1'

@@ -6,7 +6,8 @@
 .obs-connection { flex-shrink: 0; display: flex; align-items: center; gap: 8px; font: 11px/1.5 var(--mono); color: var(--faded); max-width: 240px; }
 .obs-beacon { width: 6px; height: 6px; background: var(--faded); border-radius: 50%; }
 .observatory[data-state="live"] .obs-beacon { background: var(--obs-teal); box-shadow: 0 0 12px #8ddbc760; }
-.observatory[data-state="stale"] .obs-beacon { background: var(--alarm); }
+.observatory[data-state="stale"] .obs-beacon,
+.observatory[data-state="network-changed"] .obs-beacon { background: var(--alarm); }
 .obs-metrics { display: grid; grid-template-columns: repeat(4, 1fr); border-block: 1px solid var(--rule); margin-bottom: 24px; }
 .obs-metrics div { padding: 18px 20px 20px; border-right: 1px solid var(--rule); }
 .obs-metrics div:first-child { padding-left: 0; }.obs-metrics div:last-child { border: 0; }
