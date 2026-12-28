@@ -75,6 +75,7 @@ jobs:
           unset EXPLORER_TEST_DB
           make review-v7-test
           cargo test --offline --locked --manifest-path wallet/Cargo.toml --features mainnet-v7
+          bash tests/review_checkpoint.sh
           bash tests/review_relay.sh
       - name: Six-profile protocol and crypto interoperability
         run: make protocol-test

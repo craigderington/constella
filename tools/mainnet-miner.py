@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import urllib.request
 
@@ -27,7 +28,7 @@ def require(ok, message):
 
 def unique_fields(items):
     fields = dict(items)
-    require(len(fields) == len(items), 'duplicate manifest field')
+    require(len(fields) == len(items), 'duplicate JSON field')
     return fields
 
 
@@ -58,6 +59,44 @@ def check_first_miner(network, hostname, payout):
     require(isinstance(payout, str) and re.fullmatch(r'[a-f0-9]{64}', payout) and
             int(payout, 16) and network.get('first_miner_payout') == payout,
             'missing or different commissioned TON618 payout key')
+
+
+def qualified_pair(network, hostname, node, helper):
+    """Match the running pair to the independently pinned manifest, even after genesis."""
+    host = hostname.split('.', 1)[0].upper()
+    miners = network.get('qualified_miners')
+    require(isinstance(miners, dict) and host and isinstance(miners.get(host), dict),
+            'no qualified miner record for this host')
+    record = miners[host]
+    env = dict(entry.split('=', 1) for entry in node['Config']['Env'])
+    sensor = dict(entry.split('=', 1) for entry in helper['Config']['Env'])['SENSOR_NAME']
+    payout = env['CONSTELLA_ADDR']
+    require(re.fullmatch('[0-9a-f]{64}', payout) and int(payout, 16) and
+            record.get('payout_public_key') == payout and
+            record.get('node_image') == node['Image'] and
+            record.get('temperature_image') == helper['Image'] and
+            record.get('sensor_name') == sensor and
+            type(record.get('cap_celsius')) is int and 40 <= record['cap_celsius'] <= 90 and
+            str(record['cap_celsius']) == env['CONSTELLA_TEMP_MAX'],
+            'unqualified payout, image, sensor or temperature limit')
+    if host == 'TON618':
+        check_first_miner(network, hostname, payout)
+    digest = record.get('checkpoint_sha256')
+    require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) and int(digest, 16),
+            'missing qualified checkpoint client digest')
+    return digest
+
+
+def read_checkpoint(path, expected_digest, payout):
+    # Linux only. A path replacement after hashing must not select a different executable.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as client:
+        require(stat.S_ISREG(os.fstat(client.fileno()).st_mode) and
+                hashlib.file_digest(client, 'sha256').hexdigest() == expected_digest,
+                'wrong checkpoint client')
+        fd = client.fileno()
+        result = subprocess.check_output([f'/proc/self/fd/{fd}', '127.0.0.1:7045', payout],
+                                         pass_fds=(fd,), timeout=45)
+    return json.loads(result, object_pairs_hook=unique_fields)
 
 
 def checkpoint_ok(public, local, network, now, genesis=False):
@@ -199,11 +238,12 @@ def main():
         return json.loads(run(DOCKER + ['inspect', identifier]))[0]
     helper = inspect_helper()
     check_commissioning(config, network, node, helper)
+    digest = qualified_pair(network, os.uname().nodename, node, helper)
     if args.genesis_bootstrap:
         check_first_miner(network, os.uname().nodename, env['CONSTELLA_ADDR'])
     helper_exec = DOCKER + ['exec', helper['Id'], 'sh']
     run(helper_exec + ['-ec', 'test ! -e /thermal/mining_cpu_millidegrees; test ! -L /thermal/mining_cpu_millidegrees'])
-    local = json.loads(run([str(args.checkpoint_client.resolve()), '127.0.0.1:7045', env['CONSTELLA_ADDR']]))
+    local = read_checkpoint(args.checkpoint_client, digest, env['CONSTELLA_ADDR'])
     require(set(local['accounts']) == {env['CONSTELLA_ADDR']}, 'checkpoint missing the requested payout key')
     request = urllib.request.Request(args.explorer.rstrip('/') + '/api/stats', headers={'Cache-Control':'no-cache'})
     with urllib.request.urlopen(request, timeout=15) as response:
@@ -211,11 +251,13 @@ def main():
         require(response.headers.get_all('X-Constella-Chain-ID') == [network['chain_id']] and
                 response.headers.get_all('X-Constella-Genesis') == [network['genesis_id']],
                 'unexpected Explorer deployment identity')
-        public = json.load(response)
+        public = json.load(response, object_pairs_hook=unique_fields)
     require(checkpoint_ok(public, local, network, dt.datetime.now(dt.timezone.utc), args.genesis_bootstrap), 'no fresh matching full checkpoint; stays held')
     again, current_env = inspect()
     current_helper = inspect_helper()
     check_commissioning(config, network, again, current_helper)
+    require(qualified_pair(network, os.uname().nodename, again, current_helper) == digest,
+            'qualified miner changed during check')
     if args.genesis_bootstrap:
         check_first_miner(network, os.uname().nodename, current_env['CONSTELLA_ADDR'])
     require((current_helper['Id'], current_helper['State']['StartedAt']) == (helper['Id'], helper['State']['StartedAt']),
@@ -237,7 +279,8 @@ def main():
     with args.receipt.open('x') as stream:
         json.dump({'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'container': node['Id'], 'image': node['Image'],
                    'helper': helper['Id'], 'helper_image': helper['Image'], 'genesis_bootstrap': args.genesis_bootstrap,
-                   'checkpoint': local, 'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
+                   'checkpoint': local, 'checkpoint_sha256': digest,
+                   'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
                    'phase': 'release_requested; check actual duty and accepted shares separately'}, stream, indent=2)
         stream.flush(); os.fsync(stream.fileno())
     run(helper_exec + ['-eu', '-c', script])

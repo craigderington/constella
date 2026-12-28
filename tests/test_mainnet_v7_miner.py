@@ -64,3 +64,44 @@ class JanuaryCommissioning(baseline.LinuxCommissioning):
                 self.assertEqual(alias.exists(), mode == 'regular')
                 if mode == 'valid':
                     self.assertEqual(target.read_text(), 'fixture')
+
+    def test_host_artifacts_bound_to_independent_packet(self):
+        node, helper = self.pair()
+        record = dict(payout_public_key='c'*64, node_image=node['Image'],
+                      temperature_image=helper['Image'], sensor_name='coretemp',
+                      cap_celsius=80, checkpoint_sha256='d'*64)
+        policy = self.network | dict(first_miner_payout='c'*64, qualified_miners={'TON618': record})
+        self.assertEqual(miner.qualified_pair(policy, 'ton618.local', node, helper), 'd'*64)
+        for key, value in [('node_image', 'sha256:'+'1'*64), ('temperature_image', None),
+                           ('sensor_name', 'other'), ('cap_celsius', 81), ('cap_celsius', 80.0),
+                           ('payout_public_key', 'f'*64), ('checkpoint_sha256', '0'*64)]:
+            changed = policy | {'qualified_miners': {'TON618': record | {key: value}}}
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                miner.qualified_pair(changed, 'TON618', node, helper)
+        for packet, host in [(self.network, 'TON618'), (policy, 'wolf359'),
+                             (policy | dict(first_miner_payout=None), 'TON618')]:
+            with self.assertRaises(ValueError):
+                miner.qualified_pair(packet, host, node, helper)
+
+    def test_checkpoint_client_must_match_before_execution(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'client'
+            path.write_text("""#!/bin/sh
+test "$1" = 127.0.0.1:7045 || exit 1
+printf '{"requested":"%s"}' "$2"
+""")
+            path.chmod(0o700)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(miner.read_checkpoint(path, digest, 'c'*64), {'requested': 'c'*64})
+            link = Path(tmp) / 'other'
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                miner.read_checkpoint(link, digest, 'c'*64)
+            path.write_text("""#!/bin/sh
+echo '{"height":0,"height":1}'
+""")
+            with self.assertRaisesRegex(ValueError, 'wrong checkpoint client'):
+                miner.read_checkpoint(path, digest, 'c'*64)
+            with self.assertRaisesRegex(ValueError, 'duplicate'):
+                miner.read_checkpoint(path, hashlib.sha256(path.read_bytes()).hexdigest(), 'c'*64)

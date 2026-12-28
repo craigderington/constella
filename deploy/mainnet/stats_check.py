@@ -4,10 +4,16 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 import urllib.request
 from pathlib import Path
 
-from web_check import ORIGIN, decode, fresh, identity, require
+# Load the companion checker from this bundle even in isolated Python mode.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from web_check import ORIGIN, decode, fresh, identity, require
+finally:
+    sys.path.pop(0)
 
 CARD = "c926cb9dab42602909758b12df6705c3b8f423bc3b39d5f2da366e0813af680f"
 HOST = "stats.catasterism.xyz"
@@ -30,7 +36,8 @@ def validate(status, snapshots, blocks, chain, genesis, phase, after=None):
             and type(row["shares_per_min"]) in (int, float) and 0 <= row["shares_per_min"] < float("inf"),
             "invalid Stats counters")
     require(type(blocks["total_items"]) is int and isinstance(blocks["items"], list) and
-            blocks["page"] == 1 and blocks["page_size"] == 25 and
+            type(blocks["page"]) is int and blocks["page"] == 1 and
+            type(blocks["page_size"]) is int and blocks["page_size"] == 25 and
             len(blocks["items"]) == min(25, row["blocks"]), "incomplete Stats block page")
     if phase == "genesis":
         require(after is None and row["tip"] == genesis and row["last_block_at"] is None and
@@ -63,7 +70,7 @@ def compare_web(result, web, genesis, public, rehearsal):
             and web["endpoint"] == (ORIGIN if public else "http://127.0.0.1:3073")
             and web["chain_id"] == result["chain_id"] and web["tip"] == result["tip"]
             and fresh(web["check_at"], 120) and web["check_height"] == web["height"]
-            and web["check_count"] == web["check_total"] and int(web["check_count"]) > 0
+            and web["check_count"] == web["check_total"] and re.fullmatch("[1-9][0-9]*", web["check_count"])
             and web["recent_blocks"][:25] == result["recent_blocks"]
             and all(web[k] == str(result[k]) for k in ("height", "blocks", "txs", "escrow", "sci_paid", "sci_claims")),
             "Stats and Explorer need the same fresh, fully checked checkpoint and totals")

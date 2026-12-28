@@ -76,7 +76,8 @@ class Web(unittest.TestCase):
                          dict(genesis_id="0" * 64), dict(network="mainnet-v6"), dict(network="mainnet-v8"),
                          dict(chain_id="fc1d8c0f5e9350d7"), dict(minimum_share_time=web.TARGET - 1),
                          dict(minimum_live_arrival_time=float(web.TARGET)), dict(share_size=124),
-                         dict(activation="miner_only")):
+                         dict(activation="miner_only"), dict(wire_magic="51375443"), dict(block_k=5),
+                         dict(share_k=4.0), dict(genesis_bits=400), dict(p2p_port=7044)):
             with self.subTest(override), self.assertRaises(ValueError):
                 web.identity(packet | override, False, False)
         packet.update(chain_id=CHAIN, genesis_id=GENESIS, qa_only=True, network_frozen=False, mainnet_approved=False)
@@ -132,6 +133,18 @@ class Web(unittest.TestCase):
         self.state["proofs"][0]["prev"] = "00"*32
         with self.assertRaises(ValueError):
             web.check(self.get, CHAIN, GENESIS, "active", 0)
+
+    def test_observatory_rejects_boolean_height_and_false_genesis_parent(self):
+        with self.assertRaises(ValueError):
+            web.projection(self.state | dict(height=False), CHAIN, GENESIS, self.meta, False)
+        one, two = "11"*32, "22"*32
+        state = self.state | dict(height=2, tip=two, proofs=[
+            dict(height=2, id=two, prev=GENESIS), dict(height=1, id=GENESIS, prev=GENESIS)])
+        with self.assertRaises(ValueError):
+            web.projection(state, CHAIN, GENESIS, self.meta | dict(height="2", tip=two), False)
+        state["proofs"][0]["prev"] = one
+        state["proofs"][1]["id"] = one
+        web.projection(state, CHAIN, GENESIS, self.meta | dict(height="2", tip=two), False)
 
     def test_optional_telemetry_requires_one_nonmining_observer(self):
         observer = dict(observer=True, active=True, height=0, tip=GENESIS, mining=False)

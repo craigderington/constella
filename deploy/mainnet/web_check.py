@@ -47,11 +47,13 @@ def identity(packet, rehearsal, public):
             re.fullmatch("[0-9a-f]{64}", genesis) and int(genesis, 16),
             "malformed chain or genesis ID")
     if not rehearsal:
-        pins = dict(protocol_version=7, marker=9, share_size=156, minimum_share_time=TARGET,
+        pins = dict(protocol_version=7, marker=9, share_size=156, block_k=6, share_k=4,
+                    genesis_bits=384, p2p_port=7045, minimum_share_time=TARGET,
                     minimum_live_arrival_time=TARGET)
         require(chain == "9f2becd0017a600e" and
                 genesis == "49779ddff252a324863f0e86833ce54338eff8dfb8c727d75db5e914df9a8787" and
                 packet.get("activation") == "network_wide_earliest_start" and
+                packet.get("wire_magic") == "4d375443" and
                 all(type(packet.get(k)) is int and packet[k] == v for k, v in pins.items()),
                 "wrong January review identity or activation")
         require(packet.get("launch_hold") is False and packet.get("status") == "approved",
@@ -106,13 +108,16 @@ def projection(state, chain, genesis, meta, peers):
     require(state["ready"] is True and state["connected"] is True and state["mode"] == "live"
             and fresh(state["indexer_at"], 30), "Observatory unavailable or stale")
     require(state["network"] == "mainnet" and state["chain"] == chain and state["genesis"] == genesis
-            and state["tip"] == meta["tip"] and state["height"] == height,
+            and state["tip"] == meta["tip"] and type(state["height"]) is int and state["height"] == height,
             "Observatory network or tip mismatch, retry if the tip moved")
     proofs = state["proofs"]
     require(isinstance(proofs, list) and len(proofs) == min(height, 128), "wrong proof count")
     tip = meta["tip"]
     for i, proof in enumerate(proofs):
-        require(proof["height"] == height - i and proof["id"] == tip, "broken proof window")
+        require(type(proof["height"]) is int and proof["height"] == height - i and
+                proof["id"] == tip and re.fullmatch("[0-9a-f]{64}", proof["prev"]) and
+                int(proof["prev"], 16) and (proof["prev"] == genesis) == (proof["height"] == 1),
+                "broken proof window")
         tip = proof["prev"]
     require(height > len(proofs) or tip == genesis, "wrong first proof parent")
     t = state["telemetry"]
@@ -124,7 +129,7 @@ def projection(state, chain, genesis, meta, peers):
     require(len(observers) == 1 and observers[0]["mining"] is False and observers[0]["height"] == height
             and observers[0]["tip"] == meta["tip"] and fresh(t["receiver_at"], 30),
             "expected one validation-only observer at the same tip")
-    require(not t["loss"] and not t["truncated"] and t["rejected"] == "0", "degraded telemetry")
+    require(t["loss"] is False and t["truncated"] is False and t["rejected"] == "0", "degraded telemetry")
     if height:
         require(any(link["active"] and link["observer"] == observers[0]["id"] for link in t["links"]),
                 "no authenticated observer link")

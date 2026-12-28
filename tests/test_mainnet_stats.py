@@ -30,6 +30,16 @@ class StatsTests(unittest.TestCase):
     def check(self, phase="genesis", after=None):
         return stats.validate(self.status, self.snapshots, self.blocks, self.chain, self.genesis, phase, after)
 
+    def test_isolated_checkers_refuse_review_manifest_before_http(self):
+        for tool in ("web_check.py", "stats_check.py"):
+            for options in ([], ["--public"]):
+                with self.subTest(tool=tool, options=options):
+                    run = subprocess.run([sys.executable, "-IB", str(DEPLOY / tool), "genesis",
+                                          "--manifest", str(ROOT / "release/mainnet-v7.json"), *options],
+                                         text=True, capture_output=True, timeout=5)
+                    self.assertEqual(run.returncode, 1)
+                    self.assertIn("unexpected network_frozen", run.stderr)
+
     def test_genesis(self):
         self.assertEqual(self.check()["height"], 0)
         for key, value in (("network", "testnet"), ("tip", "de" * 32), ("chain_id", "12" * 8),
@@ -54,6 +64,12 @@ class StatsTests(unittest.TestCase):
         self.row["blocks"] = 1
         with self.assertRaises(ValueError):
             self.check("active", 0)
+
+    def test_page_metadata_has_integer_types(self):
+        for field, invalid in (("page", True), ("page_size", 25.0)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                stats.validate(self.status, self.snapshots, self.blocks | {field: invalid},
+                               self.chain, self.genesis, "genesis")
 
     def test_mixed_history(self):
         self.snapshots["items"].append(dict(self.row, network="testnet"))
@@ -107,17 +123,60 @@ class StatsTests(unittest.TestCase):
                 self.check("active", 0)
             self.row[key] = int(web[key])
 
-    def test_isolation_and_budget(self):
+    def test_v7_project_and_backup_names(self):
+        # Exercise the complete operator file list including the optional receiver.
+        packet = json.loads((ROOT / 'release/mainnet-v7.json').read_text())
+        procedure = (ROOT / 'docs/mainnet-web-readiness.md').read_text()
+        self.assertIn('-p constella-mainnet-v7 ', procedure)
+        self.assertIn('pg_dump -U constella -d explorer_mainnet_v7 -Fc', procedure)
+        self.assertNotIn('constella-mainnet-v5', procedure)
+        for telemetry in (False, True):
+            with self.subTest(telemetry=telemetry):
+                cfg = self.render(telemetry, packet)
+                self.assertEqual(cfg["name"], "constella-mainnet-v7")
+                self.assertNotIn("mainnet_v5", json.dumps(cfg))
+                self.assertNotIn("mainnet-v5", json.dumps(cfg))
+                services = cfg["services"]
+                self.assertEqual(len(services), 8)
+                explorer = services["explorer"]
+                self.assertEqual(explorer["environment"]["EXPLORER_OBSERVATORY"], "1")
+                self.assertEqual("EXPLORER_OBSERVATORY_SOCKET" in explorer["environment"], telemetry)
+                self.assertEqual("CONSTELLA_OBSERVE_SOCKET" in services["node"]["environment"], telemetry)
+                self.assertEqual(services["postgres"]["environment"]["POSTGRES_DB"], "explorer_mainnet_v7")
+                self.assertIn("/explorer_mainnet_v7?", explorer["environment"]["EXPLORER_DB"])
+                self.assertIn("explorer_mainnet_v7", services["postgres"]["healthcheck"]["test"][-1])
+                self.assertEqual(cfg["volumes"]["stats-pgdata"]["name"], "constella-mainnet-v7_stats-pgdata")
+                for db in ("postgres", "stats-db"):
+                    self.assertFalse(services[db].get("ports"))
+                    self.assertTrue(all(cfg["networks"][n]["internal"] for n in services[db]["networks"]))
+                self.assertEqual(set(explorer["networks"]), {"mainnet-database", "mainnet-p2p", "stats-poll"})
+                self.assertEqual(explorer["ports"][0]["host_ip"], "127.0.0.1")
+                for key in ("chain_id", "genesis_id"):
+                    self.assertEqual(services["stats-scheduler"]["environment"]["MAINNET_" + key.upper()],
+                                     packet[key])
+
+    def render(self, telemetry, packet, missing_pin=False):
         args = ["docker", "compose", "--env-file", "/dev/null"]
-        for file in ("compose.yml", "compose.observatory.yml", "compose.stats.yml"):
+        files = ["compose.yml", "compose.v7.yml", "compose.observatory.yml"]
+        if telemetry:
+            files.append("compose.peers.yml")
+        for file in [*files, "compose.stats.yml"]:
             args.extend(("-f", str(DEPLOY / file)))
         env = dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], MAINNET_NODE_IMAGE="qa",
                    MAINNET_EXPLORER_IMAGE="qa", MAINNET_PEERS="qa.invalid:7045", MAINNET_DB_PASSWORD="qa",
                    MAINNET_STATS_IMAGE="qa", MAINNET_STATS_PASSWORD="statsqa", MAINNET_STATS_APACHE="/tmp/qa",
-                   MAINNET_CHAIN_ID=self.chain, MAINNET_GENESIS_ID=self.genesis,
+                   MAINNET_CHAIN_ID=packet["chain_id"], MAINNET_GENESIS_ID=packet["genesis_id"],
+                   MAINNET_OBSERVER_NODE_IMAGE="observer:qa",
                    COMPANION_ALERT_EMAIL="test@example.invalid", MAILGUN_DOMAIN="example.invalid",
                    MAILGUN_API_KEY="fake")
-        config = json.loads(subprocess.check_output(args + ["config", "--format", "json"], env=env))
+        if missing_pin:
+            del env["MAINNET_GENESIS_ID"]
+            return subprocess.run(args + ["config", "-q"], env=env, capture_output=True, text=True)
+        return json.loads(subprocess.check_output(args + ["config", "--format", "json"], env=env))
+
+    def test_isolation_and_budget(self):
+        packet = json.loads((ROOT / 'release/mainnet-v7.json').read_text())
+        config = self.render(False, packet)
         services = config["services"]
         self.assertTrue(config["networks"]["stats-data"]["internal"])
         self.assertTrue(config["networks"]["stats-poll"]["internal"])
@@ -136,7 +195,6 @@ class StatsTests(unittest.TestCase):
         steady = [s for k, s in services.items() if k != "stats-migrate"]
         self.assertLessEqual(sum(int(s["mem_limit"]) for s in steady), 3072 * 2**20)
         self.assertLessEqual(sum(float(s["cpus"]) for s in steady), 1.66)
-        del env["MAINNET_GENESIS_ID"]
-        result = subprocess.run(args + ["config", "-q"], env=env, capture_output=True, text=True)
+        result = self.render(False, packet, missing_pin=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MAINNET_GENESIS_ID", result.stderr)

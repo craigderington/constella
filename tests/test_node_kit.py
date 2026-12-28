@@ -30,7 +30,10 @@ class NodeKit(unittest.TestCase):
                 self.assertEqual(names, set(packager.operator_files()))
                 self.assertFalse({'deploy/mainnet/mainnet.env', 'deploy/mainnet/backup.json'} & names)
                 self.assertTrue({'docs/mainnet-cutover-2027-01-01.md', 'deploy/mainnet/compose.relay.yml',
-                                 'deploy/mainnet/stats_check.py', 'docs/mainnet-fleet-readiness.md'} <= names)
+                                 'deploy/mainnet/stats_check.py', 'docs/mainnet-fleet-readiness.md',
+                                 'docs/mainnet-network-handoff.md', 'deploy/mainnet/compose.v7.yml',
+                                 'deploy/mainnet/compose.miner-v7.yml', 'deploy/mainnet/commission.py',
+                                 'release/mainnet-v7.json'} <= names)
                 (deploy / 'web_check.py').unlink()
                 (deploy / 'web_check.py').symlink_to('mainnet.env')
                 with self.assertRaisesRegex(ValueError, 'unsafe'):
