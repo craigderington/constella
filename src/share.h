@@ -8,7 +8,7 @@
 #include "tx.h"
 #include "science.h"
 
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
 #define SHARE_HDR  148
 #define SHARE_SIZE 156
 #else
@@ -27,7 +27,7 @@ typedef struct {
     uint16_t bits;         /* candidate size */
     uint16_t rsv;
     uint8_t  tx_root[32];  /* commits the share's txs and science claims into the seed */
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
     uint8_t parent_state[32]; /* zero only for the no-parent genesis */
 #endif
     uint64_t k;            /* offset: p = base + 210*k */

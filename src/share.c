@@ -16,7 +16,7 @@ void share_ser(uint8_t o[SHARE_SIZE], const share_t *s) {
     w64(o + 40, s->time); memcpy(o + 48, s->miner, 32);
     w16(o + 80, s->bits); w16(o + 82, s->rsv);
     memcpy(o + 84, s->tx_root, 32);
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
     memcpy(o + 116, s->parent_state, 32);
 #endif
     w64(o + SHARE_HDR, s->k);
@@ -27,7 +27,7 @@ int share_deser(share_t *s, const uint8_t in[SHARE_SIZE]) {
     s->time = r64(in + 40); memcpy(s->miner, in + 48, 32);
     s->bits = r16(in + 80); s->rsv = r16(in + 82);
     memcpy(s->tx_root, in + 84, 32);
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
     memcpy(s->parent_state, in + 116, 32);
 #endif
     s->k = r64(in + SHARE_HDR);

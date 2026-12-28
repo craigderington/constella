@@ -294,7 +294,7 @@ footer p{max-width:62ch}
       <path fill="currentColor" stroke="none" d="M0-19 3-4 14 0 3 4 0 19-3 4-14 0-3-4Z"/>
       <circle cx="14" cy="-16" r="2" fill="currentColor"/>
     </svg>
-    <div>Mainnet launch
+    <div>Proposed mainnet launch
       <time datetime="2027-01-01T00:00:00Z">Target · Jan 1, 2027 · 00:00 UTC</time>
     </div>
   </div>
@@ -366,7 +366,7 @@ footer p{max-width:62ch}
       <strong>his sieve</strong> on machines that would otherwise be idle, looking for
       <strong>constellations made of primes</strong> — and pays for the search in the
       coin it mines.</p>
-    <p class="testnet">LIVE TESTNET · EXPERIMENTAL · TEST COINS HAVE NO MONETARY VALUE</p>
+    <p class="testnet">RECOVERY TESTNET · EXPERIMENTAL · TEST COINS HAVE NO MONETARY VALUE</p>
     <div class="hero-actions">
       <a class="btn" href="https://explorer.catasterism.xyz/">Explore the live chain ↗</a>
       <a href="https://github.com/craigderington/constella">Read the source</a>
@@ -553,14 +553,14 @@ footer p{max-width:62ch}
         <div class="mk">the whole binary</div>
         <p>Statically linked against <b>musl</b> and stripped. <span class="mono">ldd</span>
           reports “not a dynamic executable” — there is no libc to install, no runtime, no
-          interpreter. The unreleased LMDB recovery candidate has a measured 288 KiB build gate; the frozen release retains its 192 KiB gate. Each architecture requires separate qualification.</p>
+          interpreter. The recovery node has a 288 KiB build limit. Each architecture requires separate qualification.</p>
       </div>
       <div class="m">
         <div class="mv">~110–120 MiB</div>
         <div class="mk">observed node memory</div>
         <p>Observed testnet container memory around 400,000 shares on 24 October 2026,
-          not a permanent requirement. History is currently retained in RAM; usage and
-          restart time grow. Explorer and PostgreSQL need separate budgets.</p>
+          on an earlier testnet build. The recovery node stores history on disk.
+          Explorer and PostgreSQL need separate budgets.</p>
       </div>
       <div class="m">
         <div class="mv">SCHED_IDLE</div>
@@ -639,14 +639,15 @@ footer p{max-width:62ch}
   <section class="rule-top" id="run">
     <h2>Run a node.</h2>
     <div class="col">
-      <p>The project is in an extended testnet campaign. Start with the source and setup
-        instructions; mining needs a real temperature sensor, while a validation-only node
-        can follow the chain without one. Test coins have no monetary value.</p>
-      <p><a href="https://github.com/craigderington/constella#readme">Source and node setup on GitHub ↗</a></p>
-      <p>At the four-second target, a year adds about 7.9 million shares. Disk-backed
-        history, bounded memory caches and faster verified restart are still development
-        work. Mainnet requires measured capacity and security review. Testnet will remain
-        a separate network for testing after mainnet launches.</p>
+      <p>Mainnet is on hold. The countdown shows a target only. The software has
+        not been independently audited. Test coins have no monetary value.
+        Testnet balances, keys and receipts will never transfer to mainnet.</p>
+      <p>For recovery testnet, verify chain <span class="mono">743c9132822e62ea</span>
+        before connecting. Mining requires a real temperature sensor.
+        A validation-only node can follow the chain without one.</p>
+      <p><a href="https://github.com/craigderington/constella#readme">Source and network information on GitHub ↗</a></p>
+      <p>At the four-second target, a year adds about 7.9 million shares.
+        Long-term storage and recovery testing continues.</p>
       <p>You can inspect the live chain before installing anything. The Explorer serves
         HTML to a browser and a text dashboard to a terminal:</p>
     </div>
@@ -669,7 +670,7 @@ curl -fsS https://explorer.catasterism.xyz/</pre>
       <div><dt>Reward split</dt><dd>30% chain · 70% science</dd></div>
       <div><dt>Recovery candidate node</dt><dd>≤288 KiB, static, musl</dd></div>
       <div><dt>Memory and storage</dt><dd>grow with retained history; long-term capacity work remains open</dd></div>
-      <div><dt>Network</dt><dd>testnet v5 · 2094b0868a27b032</dd></div>
+      <div><dt>Network</dt><dd>recovery testnet · 743c9132822e62ea</dd></div>
     </dl>
   </section>
 

@@ -20,11 +20,17 @@ pub const CHAIN: &str = "2094b0868a27b032";
 pub const CHAIN: &str = "743c9132822e62ea";
 #[cfg(feature = "mainnet")]
 pub const CHAIN: &str = "c3a06d881699acdf";
-#[cfg(feature = "statev6")]
+#[cfg(all(feature = "statev6", not(feature = "mainnet-v7")))]
 pub const CHAIN: &str = "36f50d32d358c7c1";
-#[cfg(feature = "statev6")]
+#[cfg(all(feature = "statev6", not(feature = "mainnet-v7")))]
 pub const GENESIS_ID: &str = "4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb";
-pub const NETWORK: &str = if cfg!(feature = "statev6") {
+#[cfg(feature = "mainnet-v7")]
+pub const CHAIN: &str = "9f2becd0017a600e";
+#[cfg(feature = "mainnet-v7")]
+pub const GENESIS_ID: &str = "49779ddff252a324863f0e86833ce54338eff8dfb8c727d75db5e914df9a8787";
+pub const NETWORK: &str = if cfg!(feature = "mainnet-v7") {
+    "mainnet-v7"
+} else if cfg!(feature = "statev6") {
     "statev6"
 } else if cfg!(feature = "mainnet") {
     "mainnet-v5"
@@ -33,7 +39,9 @@ pub const NETWORK: &str = if cfg!(feature = "statev6") {
 } else {
     "testnet-v5"
 };
-pub const KEY_PATH: &str = if cfg!(feature = "statev6") {
+pub const KEY_PATH: &str = if cfg!(feature = "mainnet-v7") {
+    ".constella-mainnet-v7/wallet.key"
+} else if cfg!(feature = "statev6") {
     ".constella-state-v6-dev/wallet.key"
 } else if cfg!(feature = "mainnet") {
     ".constella-mainnet-v5/wallet.key"
@@ -42,7 +50,9 @@ pub const KEY_PATH: &str = if cfg!(feature = "statev6") {
 } else {
     ".constella-testnet-v5/wallet.key"
 };
-pub const STATE_PATH: &str = if cfg!(feature = "statev6") {
+pub const STATE_PATH: &str = if cfg!(feature = "mainnet-v7") {
+    ".local/share/constella-wallet-mainnet-v7"
+} else if cfg!(feature = "statev6") {
     ".local/share/constella-wallet-statev6"
 } else if cfg!(feature = "mainnet") {
     ".local/share/constella-wallet-mainnet-v5"
@@ -51,7 +61,9 @@ pub const STATE_PATH: &str = if cfg!(feature = "statev6") {
 } else {
     ".local/share/constella-wallet-v5"
 };
-pub const MINING_STATE_PATH: &str = if cfg!(feature = "statev6") {
+pub const MINING_STATE_PATH: &str = if cfg!(feature = "mainnet-v7") {
+    ".local/share/constella-wallet-mining-mainnet-v7"
+} else if cfg!(feature = "statev6") {
     ".local/share/constella-wallet-mining-statev6"
 } else if cfg!(feature = "mainnet") {
     ".local/share/constella-wallet-mining-mainnet-v5"
@@ -84,7 +96,9 @@ pub const COIN_LABEL: &str = if cfg!(feature = "statev6") {
 } else {
     "testnet coins"
 };
-pub const DESCRIPTION: &str = if cfg!(feature = "statev6") {
+pub const DESCRIPTION: &str = if cfg!(feature = "mainnet-v7") {
+    "Constella mainnet v7 review wallet, offline only"
+} else if cfg!(feature = "statev6") {
     "Constella statev6 offline development wallet — profile and synthetic fixtures only"
 } else if cfg!(feature = "mainnet") {
     "Constella mainnet wallet candidate — unaudited; explicit node required"

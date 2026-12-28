@@ -25,9 +25,16 @@
 #include "network_testnet_recovery_1.h"
 #elif CONSTELLA_NETWORK == 6
 #include "network_state_v6.h"
+#define VALIDATION_DIR "validation-v6"
+#elif CONSTELLA_NETWORK == 7
+#include "network_mainnet_v7.h"
+#elif CONSTELLA_NETWORK == 8
+#include "network_fixture_v7.h"
 #else
 #error "unknown CONSTELLA_NETWORK"
 #endif
+/* Both state profiles use a committed parent and 64-bit claim accounting. */
+#define PARENT_STATE_PROFILE (SHARE_VERSION == 6 || SHARE_VERSION == 7)
 #if defined(BLOCK_K) && BLOCK_K != NETWORK_BLOCK_K
 #error "BLOCK_K conflicts with the selected network"
 #endif

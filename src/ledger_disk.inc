@@ -285,7 +285,7 @@ static int disk_recover_failure(ledger_t *L) {
 static int disk_append(ledger_t *L, int index) {
     ledger_disk *d = L->disk; uint8_t next[DISK_META_BYTES], key[33]; entry_t entry;
     if (chain_header(index, &entry) || entry.parent != L->cache->tip || state_db_begin(d->db, 1) || disk_base(d)) return disk_recover_failure(L);
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
     if (entry.height != recovery_read64(d->meta + 80) + 1 || memcmp(entry.s.prev, d->meta + 48, 32))
         return disk_recover_failure(L);
 #endif
@@ -316,7 +316,7 @@ static int disk_rewind(ledger_t *L) {
         state_db_blob_put(d->db, "C", 1, previous, sizeof previous, 0) || disk_check_state(d, previous) || state_db_commit(d->db)) return disk_recover_failure(L);
     memcpy(d->meta, previous, sizeof previous); return 0;
 }
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
 /* Apply the noncanonical suffix in forward order. Halving bounds recursion
  * by the bit width of a height even when the fork exceeds the header cache.
  * No account table or unbounded vector of ancestors is constructed. */
@@ -360,7 +360,7 @@ static int disk_move(ledger_t *L, int best) {
         if (restore_tail(L->cache)) return disk_recover_failure(L);
     }
     if (chain_header(best, &right) || chain_header(L->cache->tip, &left)) return disk_recover_failure(L);
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
     if (right.height < left.height) return -1;
     if (best != chain_tip())
         return disk_branch_append(L, best, right.height - left.height);
@@ -374,7 +374,7 @@ static int disk_move(ledger_t *L, int best) {
 }
 static int disk_sync(ledger_t *L) { return disk_move(L, chain_tip()); }
 
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
 /* Only for the separate validation cursor. Never call on a serving ledger. */
 int ledger_disk_parent(ledger_t *cursor, int parent, uint8_t out[32]) {
     uint8_t root[32];

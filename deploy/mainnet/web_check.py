@@ -23,13 +23,22 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def decode(data):
+    def unique(items):
+        obj = dict(items)
+        require(len(obj) == len(items), "duplicate JSON fields")
+        return obj
+    return json.loads(data, object_pairs_hook=unique)
+
+
 def identity(packet, rehearsal, public):
-    require(packet["genesis_time"] == TARGET, "not January 1, 2027 at midnight UTC")
+    require(type(packet["genesis_time"]) is int and packet["genesis_time"] == TARGET,
+            "not January 1, 2027 at midnight UTC")
     if rehearsal:
         require(not public and packet["qa_only"] is True, "rehearsal requires loopback and a QA-only identity")
     else:
         require(packet.get("qa_only", False) is False and
-                re.fullmatch(r"mainnet-v[0-9]+", packet["network"]) and packet["explorer"] == ORIGIN,
+                packet["network"] == "mainnet-v7" and packet["explorer"] == ORIGIN,
                 "wrong mainnet profile or Explorer")
     for field in ("network_frozen", "mainnet_approved"):
         require(packet[field] is (not rehearsal), f"unexpected {field} for selected mode")
@@ -38,12 +47,15 @@ def identity(packet, rehearsal, public):
             re.fullmatch("[0-9a-f]{64}", genesis) and int(genesis, 16),
             "malformed chain or genesis ID")
     if not rehearsal:
-        require(not packet.get("launch_hold") and
-                chain not in {"743c9132822e62ea", "c3a06d881699acdf", "6eb22e34e13a3a2f", "36f50d32d358c7c1"} and
-                genesis not in {"d7038d69d89efe5dd79c80cecfdd61771ac146e5644e39de3e225067398cc7fa",
-                                "b171ab8ed89f0a6af5222e30522067680a72d021875ff748f61c14e6634a0510",
-                                "4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb"},
-                "held, retired or QA-only network")
+        pins = dict(protocol_version=7, marker=9, share_size=156, minimum_share_time=TARGET,
+                    minimum_live_arrival_time=TARGET)
+        require(chain == "9f2becd0017a600e" and
+                genesis == "49779ddff252a324863f0e86833ce54338eff8dfb8c727d75db5e914df9a8787" and
+                packet.get("activation") == "network_wide_earliest_start" and
+                all(type(packet.get(k)) is int and packet[k] == v for k, v in pins.items()),
+                "wrong January review identity or activation")
+        require(packet.get("launch_hold") is False and packet.get("status") == "approved",
+                "held network")
     return chain, genesis
 
 
@@ -54,6 +66,11 @@ def fresh(timestamp, seconds):
 
 def ledger(stats, blocks, chain, genesis, phase, after):
     m = stats["meta"]
+    require(all(re.fullmatch(r"0|[1-9][0-9]*", m[k]) for k in
+                ("height", "known", "blocks", "txs", "escrow", "sci_paid", "sci_claims",
+                 "check_height", "check_count", "check_total")) and
+            type(stats["miners"]) is int and type(stats["shares_per_min"]) in (int, float)
+            and 0 <= stats["shares_per_min"] < float("inf"), "invalid Explorer counters")
     h = int(m["height"])
     require(m["network"] == "mainnet" and m["chain_id"] == chain and m["peer"] == "true",
             "wrong Explorer network or disconnected peer")
@@ -65,16 +82,18 @@ def ledger(stats, blocks, chain, genesis, phase, after):
                                              "sci_claims", "check_height", "check_count", "check_total")),
                 "expected empty genesis and a fresh successful 0/0 probe")
     else:
-        require(phase == "active" and h > 0 and (after is None or h > after >= 0) and
+        require(phase == "active" and after is not None and h > after >= 0 and
                 re.fullmatch("[0-9a-f]{64}", m["tip"]) and int(m["tip"], 16) and m["tip"] != genesis and
                 int(m["known"]) >= h and 0 <= int(m["blocks"]) <= h and stats["miners"] > 0 and
-                0 < int(m["check_count"]) == int(m["check_total"]) and 0 < int(m["check_height"]) <= h,
+                re.fullmatch("[1-9][0-9]*", m["check_count"]) and m["check_count"] == m["check_total"]
+                and m["check_height"] == str(h),
                 "expected advancing non-genesis tip and full ledger verification")
     require(isinstance(blocks, list) and len(blocks) == min(int(m["blocks"]), 50),
             "inconsistent recent blocks, retry if the tip moved")
     previous = h + 1
     for block in blocks:
-        require(block["main"] is True and block["block"] is True and 0 < block["height"] < previous and
+        require(block["main"] is True and block["block"] is True and
+                type(block["height"]) is int and 0 < block["height"] < previous and
                 re.fullmatch("[0-9a-f]{64}", block["id"]) and int(block["id"], 16) and
                 (block["height"] != h or block["id"] == m["tip"]),
                 "noncanonical recent blocks")
@@ -131,10 +150,10 @@ def check(get, chain, genesis, phase, after=None, peers=False):
         require(f'property="og:image" content="{ORIGIN}{card}"' in html and
                 f'name="twitter:image" content="{ORIGIN}{card}"' in html and
                 hashlib.sha256(read(card, "image/jpeg")).hexdigest() == CARDS[card], f"wrong card on {page}")
-    stats = json.loads(read("/api/stats", "application/json", True))
-    blocks = json.loads(read("/api/blocks", "application/json", True))
+    stats = decode(read("/api/stats", "application/json", True))
+    blocks = decode(read("/api/blocks", "application/json", True))
     meta = ledger(stats, blocks, chain, genesis, phase, after)
-    state = json.loads(read("/api/observatory/snapshot", "application/json"))
+    state = decode(read("/api/observatory/snapshot", "application/json"))
     projection(state, chain, genesis, meta, peers)
     start = time.monotonic()
     with get("/api/observatory/events") as stream:
@@ -143,10 +162,14 @@ def check(get, chain, genesis, phase, after=None, peers=False):
         for _ in range(10):
             line = stream.readline(2**20)
             if line.startswith(b"data: "):
-                event = json.loads(line[6:])
+                event = decode(line[6:])
                 require(event["kind"] == "reset" and time.monotonic() - start < 5, "invalid or buffered SSE")
                 projection(event["state"], chain, genesis, meta, peers)
-                return {k: meta[k] for k in ("chain_id", "height", "tip", "check_at", "check_count", "check_total")}
+                result = {k: meta[k] for k in ("chain_id", "height", "tip", "check_at", "check_height",
+                                               "check_count", "check_total", "blocks", "txs", "escrow",
+                                               "sci_paid", "sci_claims")}
+                result["recent_blocks"] = [[b["height"], b["id"]] for b in blocks]
+                return result
         raise ValueError("missing SSE reset")
 
 
@@ -169,13 +192,14 @@ def main():
             return None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
-        packet = json.loads(args.manifest.read_text())
+        packet = decode(args.manifest.read_text())
         chain, genesis = identity(packet, args.rehearsal, args.public)
         result = check(lambda path: opener.open(url + path, timeout=8), chain, genesis,
                        args.phase, args.after, args.peers)
     except (OSError, AttributeError, KeyError, ValueError, TypeError) as error:
         parser.exit(1, f"WEB CHECK FAILED: {error}\n")
-    print(json.dumps(dict(result, qa_only=args.rehearsal, phase=args.phase, peers=args.peers, endpoint=url)))
+    print(json.dumps(dict(result, genesis_id=genesis, qa_only=args.rehearsal, phase=args.phase,
+                          peers=args.peers, endpoint=url)))
 
 
 if __name__ == "__main__":

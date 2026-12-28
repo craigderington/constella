@@ -19,7 +19,9 @@ fn main() {
         .include("../src")
         .define(
             "CONSTELLA_NETWORK",
-            if statev6 {
+            if std::env::var_os("CARGO_FEATURE_MAINNET_V7").is_some() {
+                "7"
+            } else if statev6 {
                 "6"
             } else if std::env::var_os("CARGO_FEATURE_MAINNET").is_some() {
                 "4"

@@ -19,6 +19,14 @@ test('both sites use the same UTC target and timer', () => {
   assert.ok(read(web + 'static/explorer.js').includes(script));
 });
 
+test('the landing page preserves the recovery identity and the launch hold', () => {
+  const recovery = JSON.parse(read('release/testnet-recovery-1.json'));
+  assert.ok(home.includes(recovery.chain_id));
+  assert.ok(!home.includes('2094b0868a27b032'));
+  assert.ok(home.includes('Mainnet is on hold.'));
+  assert.ok(banner.includes('Proposed mainnet launch'));
+});
+
 test('the timer catches up after sleep and retires at the target', () => {
   let now = Date.parse(target) - 93784000;
   let tick, dismiss;

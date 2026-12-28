@@ -18,7 +18,10 @@ func fixture(t *testing.T) []byte {
 	names := map[string]string{
 		"legacy": "v3", "testnet_v4": "testnet-v4", "mainnet_v4": "mainnet-v4",
 		"testnet_v5": "testnet-v5", "mainnet_v5": "mainnet-v5",
-		"testnet_recovery_1": "testnet-recovery-1", "state_v6": "state-v6",
+		"testnet_recovery_1": "testnet-recovery-1", "state_v6": "state-v6", "fixture_v7": "fixture-v7",
+	}
+	if proto.NetworkHeader == "network_mainnet_v7.h" {
+		t.Skip("no prelaunch proofs for the January identity, run this test with -tags protocolv7,fixturev7")
 	}
 	data, err := os.ReadFile("../../../tests/fixtures/sync-fork." + names[name])
 	if err != nil {

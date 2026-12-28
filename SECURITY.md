@@ -1,6 +1,7 @@
 # Security policy
 
-Constella v0.1 is experimental **testnet v5** software. Test coins have no
+Constella is experimental software. The live recovery testnet is chain
+743c9132822e62ea. Test coins have no
 monetary value. Mainnet is not approved; a passing test suite or a release tag
 is not an independent cryptographic audit.
 
@@ -35,11 +36,13 @@ neither correctness nor absence of unknown vulnerabilities.
 
 ## Supported networks and release integrity
 
-The public v0.1 release targets v5 testnet chain `2094b0868a27b032`. Older
+The historical v0.1 RC targets retired testnet chain `2094b0868a27b032`; the
+current network uses separately qualified recovery-testnet artifacts. Older
 profiles are retained for tests/recovery. Mainnet candidates have no support or
 security approval. Freeze valuable-coin releases only after the gates in
-[mainnet readiness](docs/mainnet-readiness.md) close with named evidence/reviewers.
-Use independent review and testnet qualification for updates. Preserve published
+[mainnet readiness](docs/mainnet-readiness.md) close with named evidence and Craig's explicit release decision. Paid independent
+review was removed as a prerequisite on November 20, 2026. Constella remains
+unaudited; disclose that fact and retain testnet/adversarial qualification. Preserve published
 history and tags; publish a new correction instead of moving a release tag.
 Verify artifact checksums and provenance through an authenticated release path.
 Never import testnet keys, balances or history into mainnet.

@@ -12,6 +12,8 @@ DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 NAMES = ['constella-recovery-1-node-1', 'constella-recovery-1-explorer-1',
          'constella-recovery-1-postgres-1']
 ROLES = ['node', 'explorer', 'postgres']
+# Match deploy/testnet-recovery-1/compose.yml. Stats has a separate inventory.
+LIMITS = {'node': (512, 500000000), 'explorer': (1536, 500000000), 'postgres': (384, 250000000)}
 REPORT_FIELDS = ['Id', 'Name', 'Image', 'State', 'RestartCount', 'Mounts']
 
 def run(argv):
@@ -23,6 +25,10 @@ def run(argv):
 def summarize(container):
     # Deliberately exclude Config.Env: it can contain database credentials.
     result = {k: container[k] for k in REPORT_FIELDS}
+    # Healthcheck logs and runtime error text may contain command output.
+    result['State'] = {k: container['State'].get(k) for k in
+                       ('Status', 'Running', 'Paused', 'Restarting', 'OOMKilled', 'ExitCode', 'StartedAt')}
+    result['State']['Health'] = container['State'].get('Health', {}).get('Status')
     labels = container['Config'].get('Labels', {})
     result['project'] = labels.get('com.docker.compose.project')
     result['service'] = labels.get('com.docker.compose.service')
@@ -40,18 +46,45 @@ def validate(containers):
         labels = c['Config'].get('Labels', {})
         if labels.get('com.docker.compose.project') != 'constella-recovery-1' or labels.get('com.docker.compose.service') != role:
             raise ValueError('Unexpected project/service; inspect inventory before proceeding')
-        if not c['State']['Running'] or c['State']['OOMKilled']:
+        state = c['State']
+        if (not state['Running'] or state['OOMKilled'] or state.get('Paused') or state.get('Restarting')
+                or ('Health' in state and state['Health'].get('Status') != 'healthy')):
             raise ValueError('Recovery-testnet service not running cleanly')
-    mounts = [m for m in containers[0]['Mounts'] if m['Destination'] == '/data']
-    if len(mounts) != 1 or mounts[0].get('Name') != 'constella-recovery-1-node-data':
-        raise ValueError('Unexpected node data volume')
+        host = c['HostConfig']
+        mib, nano = LIMITS[role]
+        if host['Memory'] != mib * 1024**2 or host['MemorySwap'] != host['Memory'] or host['NanoCpus'] != nano:
+            raise ValueError('Unexpected CPU, memory or swap limit on ' + role)
+    for c, path, name in [(containers[0], '/data', 'node-data'),
+                          (containers[2], '/var/lib/postgresql/data', 'pgdata')]:
+        mounts = [m for m in c['Mounts'] if m['Destination'] == path]
+        if (len(mounts) != 1 or mounts[0].get('Name') != 'constella-recovery-1-' + name
+                or mounts[0].get('Type') != 'volume' or mounts[0].get('RW') is not True):
+            raise ValueError('Unexpected recovery volume at ' + path)
     env = dict(s.split('=', 1) for s in containers[0]['Config']['Env'] if '=' in s)
-    if env.get('CONSTELLA_MINE') != '0':
+    if (env.get('CONSTELLA_MINE') != '0' or env.get('CONSTELLA_DUTY', '0') != '0'
+            or env.get('CONSTELLA_TEMP_FILE')):
         raise ValueError('Cloud node is not validation-only')
     if env.get('CONSTELLA_PORT') != '7044':
         raise ValueError('Cloud node is not the expected recovery-testnet listener')
-    if containers[2]['HostConfig']['PortBindings']:
+    db = containers[2]
+    if db['State'].get('Health', {}).get('Status') != 'healthy':
+        raise ValueError('Missing or unhealthy Postgres healthcheck')
+    if (db['HostConfig']['PortBindings'] or db['HostConfig'].get('PublishAllPorts')
+            or any((db['NetworkSettings'].get('Ports') or {}).values())):
         raise ValueError('Postgres has published host ports')
+    networks = [set(c['NetworkSettings']['Networks']) for c in containers]
+    if len(networks[2]) != 1 or not networks[2] <= networks[1] or networks[2] & networks[0]:
+        raise ValueError('Unexpected database network membership')
+
+
+def private_database(containers):
+    db = containers[2]
+    network, = db['NetworkSettings']['Networks'].values()
+    inspected, = json.loads(run(DOCKER + ['network', 'inspect', network['NetworkID']]))
+    if (inspected['Internal'] is not True or inspected['Id'] != network['NetworkID'] or
+            set(inspected['Containers']) != {containers[1]['Id'], db['Id']}):
+        raise ValueError('Database bridge must be internal and exclusive to Explorer and Postgres')
+    return inspected['Id']
 
 def node_version(node):
     # November recovery image and December Observatory overlay respectively.
@@ -71,6 +104,7 @@ def collect():
         containers = json.loads(run(DOCKER+['inspect', *NAMES]))
         report['services'] = [summarize(c) for c in containers]
         validate(containers)
+        report['private_database_network'] = private_database(containers)
         info = json.loads(run(DOCKER+['info', '--format', '{{json .}}']))
         report['docker'] = {k: info.get(k) for k in
                             ['ServerVersion', 'NCPU', 'MemTotal', 'DockerRootDir', 'Architecture']}
@@ -85,23 +119,32 @@ def collect():
                         '{"id":"{{.ID}}","name":"{{.Names}}","image":"{{.Image}}","status":"{{.Status}}"}']).splitlines()]
         report['testnet_node_version'] = node_version(containers[0])
         sql = "SELECT pg_database_size(current_database());"
-        report['database_bytes'] = int(run(DOCKER+['exec', NAMES[2], 'psql', '-X',
+        report['database_bytes'] = int(run(DOCKER+['exec', containers[2]['Id'], 'psql', '-X',
             '-v', 'ON_ERROR_STOP=1', '-U', 'constella', '-d', 'explorer_recovery_1', '-Atc', sql]).strip())
         table_sql = "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename;"
-        report['database_tables'] = run(DOCKER+['exec', NAMES[2], 'psql', '-X',
+        report['database_tables'] = run(DOCKER+['exec', containers[2]['Id'], 'psql', '-X',
             '-v', 'ON_ERROR_STOP=1', '-U', 'constella', '-d', 'explorer_recovery_1', '-Atc', table_sql]).splitlines()
         p = subprocess.run(['systemctl', 'list-timers', '--all', '--no-pager'],
                            capture_output=True, text=True, timeout=15)
         report['related_timers'] = [s for s in p.stdout.splitlines()
                                     if any(w in s.lower() for w in ['constella', 'catasterism'])]
         report['warnings'] = []
+        if p.returncode:
+            report['warnings'].append('Unable to list scheduled timers')
         timer = subprocess.run(['systemctl', 'is-active', 'constella-recovery-storage.timer'],
                                capture_output=True, text=True, timeout=15)
         report['storage_timer_active'] = timer.returncode == 0 and timer.stdout.strip() == 'active'
         if not report['storage_timer_active']:
             report['warnings'].append('Recovery storage timer unconfirmed. Verify disk monitoring and delivered alerts.')
         if space.free < 20*1024**3:
-            report['warnings'].append('Less than20GiB free; resolve retained-archive/mainnet/WAL/restore headroom before cutover')
+            report['warnings'].append('Less than 20 GiB free. Recheck retained archives, WAL and restore headroom.')
+        for name, used, total in [('bytes', space.total - space.free, space.total),
+                                  ('inodes', stat.f_files - stat.f_favail, stat.f_files)]:
+            if total <= 0:
+                report['warnings'].append('Cannot verify available ' + name)
+            elif used * 100 >= total * 60:
+                severity = 'critical' if used * 100 >= total * 80 else 'action' if used * 100 >= total * 70 else 'investigate'
+                report['warnings'].append(f'Storage {name} at {used * 100 / total:.1f}% ({severity})')
         if any(c['RestartCount'] for c in containers):
             report['warnings'].append('Recorded automatic restarts require explanation')
         report['passed'] = not report['warnings']

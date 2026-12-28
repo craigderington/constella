@@ -8,7 +8,7 @@
 #define CAPACITY (64u << 20)
 enum { WINDOW = SCI_WINDOW * SHARE_MAX_SCI };
 _Static_assert(WINDOW == 512 && SHARE_MAX_SCI == 2, "review stress fixture");
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
 _Static_assert(sizeof(ledger_claims_t) == 8 && REC_LEDGER_BYTES == 144 && REC_UNDO_HEAD == 88,
                "wide ledger and undo");
 #else
@@ -25,7 +25,7 @@ static int append_share(int parent, int block) {
     entry.s = (share_t){.version = SHARE_VERSION, .height = entry.height, .rsv = NETWORK_MARKER,
                         .bits = GENESIS_BITS, .time = GENESIS_TIME + (unsigned)index, .miner = {1}};
     memcpy(entry.s.prev, prior.id, 32);
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
     entry.s.parent_state[0] = 1; /* Accounting fixture, never a protocol proof. */
 #endif
     assert(!share_root(entry.s.tx_root, NULL, 0, claims, 2));
@@ -40,7 +40,7 @@ static void seed_totals(ledger_t *ram, ledger_t *disk, ledger_claims_t count) {
     uint8_t record[REC_LEDGER_BYTES];
     ram->sci_claims = disk->sci_claims = count;
     assert(!encode_ledger(record, ram, ram->cache->root));
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
     assert(!memcmp(record, "LED2", 4) && recovery_read64(record + 72) == count);
     assert(!memcmp(record + 80, ram->cache->root, 32));
 #else
@@ -74,7 +74,7 @@ int main(void) {
     sync_pair(&ram, &disk, 0);
 
     /* Adjacent reward blocks count 510 of the same claims again. */
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
     const uint64_t first = (uint64_t)UINT32_MAX + 1;
 #else
     const uint64_t first = UINT32_MAX - WINDOW;
@@ -124,8 +124,8 @@ int main(void) {
     ledger_free(&ram); ledger_free(&disk); recovery_close();
     assert(!unlink("checkpoint") && !unlink("ledger/data.mdb") && !unlink("ledger/lock.mdb") && !rmdir("ledger"));
     assert(!unlink("state.lmdb/data.mdb") && !unlink("state.lmdb/lock.mdb") && !unlink("state.lmdb/node.lock"));
-#if SHARE_VERSION == 6
-    assert(!unlink("validation-v6/data.mdb") && !unlink("validation-v6/lock.mdb") && !rmdir("validation-v6"));
+#if PARENT_STATE_PROFILE
+    assert(!unlink("validation-v6/data.mdb") && !unlink("validation-v6/lock.mdb") && !rmdir(VALIDATION_DIR));
 #endif
     assert(!rmdir("state.lmdb") && !chdir("/") && !rmdir(root));
     printf("profile %d: %zu-bit payout counter, replay, restart, snapshot, undo and overflow passed\n",

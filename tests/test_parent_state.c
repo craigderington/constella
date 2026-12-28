@@ -82,11 +82,17 @@ int main(int argc, char **argv) {
         memset(bad + 116, 0, 32);
         assert(chain_submit(bad, LEN, missing, GENESIS_TIME) == CH_INVALID);
         assert(chain_count() == 1 && !chain_orphans());
+        const int64_t early[] = {-1, 0, GENESIS_TIME - 1};
+        for (size_t j = 0; j < sizeof early / sizeof early[0]; j++) {
+            assert(chain_submit_live(data[0], LEN, missing, early[j]) == CH_INVALID);
+            assert(chain_submit_live(data[3], LEN, missing, early[j]) == CH_INVALID);
+            assert(chain_count() == 1 && !chain_orphans());
+        }
         assert(submit(0, GENESIS_TIME - 1) == CH_INVALID);
         assert(submit(3, GENESIS_TIME - 1) == CH_INVALID && !chain_orphans());
         assert(submit(4, GENESIS_TIME + 1) == CH_INVALID); /* backdated valid work */
-        assert(submit(0, GENESIS_TIME) == CH_TIP);
-        assert(submit(1, GENESIS_TIME + 1) == CH_ACCEPT);
+        assert(chain_submit_live(data[0], LEN, missing, GENESIS_TIME) == CH_TIP);
+        assert(chain_submit_live(data[1], LEN, missing, GENESIS_TIME + 1) == CH_ACCEPT);
         assert(chain_tip() == 1);
         check_disk();
         /* #2 claims the winning state on the losing sibling. Valid work is insufficient. */

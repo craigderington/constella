@@ -25,3 +25,37 @@ regexes = [
   '''^e267cd603f4c9e72797c67a49a384b2fd18f41ba87974d76859f2a51332167fd$''',
   '''^ed75360a0773d9173f63ddc4e9102613d1059f4259f6ee7ff221f51b39c82c85$''',
 ]
+
+[[allowlists]]
+description = "Reproduced public key_lo and key_hi vectors for network-state-v6.json"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(^|/)tests/fixtures/network-state-v6\.json$''']
+regexes = [
+  '''^4c6ac332ddeed74b85de59496aef7df0f45e1567c3dd795a0757f8362988e6ec$''',
+  '''^e733e916b56a9a1255a5ba4afeb8b7f9fe2a73de9918cc2b1900cc52c83c24a8$''',
+]
+
+[[allowlists]]
+description = "Reproduced public key_lo and key_hi vectors for network-profiles.json"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(^|/)tests/fixtures/network-profiles\.json$''']
+regexes = [
+  '''^3e9568f1150facfd9934cd254828b85c5d2face2d378d10b0e1cb0ec2ad5dc44$''',
+  '''^5984d30d4ef715696332872e8ae52b1c44e1332cbc5fbbf3835181f21e5c0b4d$''',
+  '''^6866954f90be17047b608a4ebe507a40ffe044f7d8aad270526e4bd193fce7c2$''',
+  '''^f5690e2c366ab383f2e209adb244e2e46d4aff4857cdf7386a215db9bf642813$''',
+]
+
+[[allowlists]]
+description = "Four public network-v7 interoperability outputs reproduced by network_probe and TestHandshakeVector"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(^|/)tests/fixtures/network-v7\.json$''']
+regexes = [
+  '''^0d82f116c8df87df4d6b280a6a9c9d2114986b9b424c18697f41d9373c28dff0$''',
+  '''^20f0f3b5f6428700fd3d397fcbfa19462927d01e9c432d33240ce558afcfc5f5$''',
+  '''^4a1e4ad2b4793b39c52194058d161d4efa8f2f92c0007020171ce0cc995cb56c$''',
+  '''^a0ab5c027ef4e2fd01bdf47f1bbc19b9061be63f9f322264b5cb433ac74152bb$''',
+]

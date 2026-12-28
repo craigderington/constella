@@ -25,7 +25,7 @@ class StatsTests(unittest.TestCase):
                         fetched_at=now, stats_updated_at=now)
         self.status = dict(latest=self.row, healthy=True, stale=False, ledger_disagreement=False)
         self.snapshots = dict(items=[self.row])
-        self.blocks = dict(items=[], total_items=0)
+        self.blocks = dict(items=[], total_items=0, page=1, page_size=25)
 
     def check(self, phase="genesis", after=None):
         return stats.validate(self.status, self.snapshots, self.blocks, self.chain, self.genesis, phase, after)
@@ -59,6 +59,53 @@ class StatsTests(unittest.TestCase):
         self.snapshots["items"].append(dict(self.row, network="testnet"))
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_active_requires_exact_height_and_canonical_block_page(self):
+        tip = "ef" * 32
+        self.row.update(height=2, ledger_check_height=1, tip=tip, miners=1, blocks=1)
+        block = dict(chain_id=self.chain, block_id=tip, main_chain=True, height=2)
+        self.blocks.update(items=[block], total_items=1)
+        with self.assertRaises(ValueError):
+            self.check("active", 0)
+        self.row.update(ledger_check_height=2)
+        self.check("active", 0)
+        for edit in (dict(chain_id="de" * 8), dict(main_chain=False), dict(block_id="ab" * 32)):
+            self.blocks["items"] = [block | edit]
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                self.check("active", 0)
+
+    def test_active_cross_service_evidence(self):
+        self.row.update(height=1, ledger_check_height=1, tip="ef" * 32, miners=1)
+        result = self.check("active", 0)
+        web = dict(phase="active", qa_only=False, genesis_id=self.genesis, endpoint=stats.ORIGIN,
+                   chain_id=self.chain, tip=self.row["tip"], check_at=self.row["fetched_at"],
+                   height="1", recent_blocks=[], check_height="1", check_count="1", check_total="1",
+                   blocks="0", txs="0", escrow="0", sci_paid="0", sci_claims="0")
+        stats.compare_web(result, web, self.genesis, True, False)
+        for edit in (dict(qa_only=True), dict(tip="de" * 32), dict(escrow="1"), dict(check_total="2"),
+                     dict(check_at="2000-01-01T00:00:00Z"), dict(endpoint="http://127.0.0.1:3073")):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                stats.compare_web(result, web | edit, self.genesis, True, False)
+
+    def test_same_tip_with_stale_block_enrichment_is_refused(self):
+        tip = "ef" * 32
+        self.row.update(height=7, ledger_check_height=7, tip=tip, miners=1, blocks=1)
+        block = dict(chain_id=self.chain, block_id="11" * 32, main_chain=True, height=3)
+        self.blocks.update(items=[block], total_items=1)
+        result = self.check("active", 0)
+        web = dict(phase="active", qa_only=False, genesis_id=self.genesis, endpoint=stats.ORIGIN,
+                   chain_id=self.chain, tip=tip, check_at=self.row["fetched_at"],
+                   height="7", check_height="7", check_count="1", check_total="1", blocks="1",
+                   txs="0", escrow="0", sci_paid="0", sci_claims="0", recent_blocks=[[3, block["block_id"]]])
+        stats.compare_web(result, web, self.genesis, True, False)
+        for changed in ([], [[3, "22" * 32]], [[2, block["block_id"]]]):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                stats.compare_web(result, web | dict(recent_blocks=changed), self.genesis, True, False)
+        for key, bad in (("blocks", True), ("txs", -1), ("escrow", 0.0)):
+            self.row[key] = bad
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.check("active", 0)
+            self.row[key] = int(web[key])
 
     def test_isolation_and_budget(self):
         args = ["docker", "compose", "--env-file", "/dev/null"]

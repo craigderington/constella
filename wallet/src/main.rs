@@ -71,7 +71,7 @@ fn run() -> Result<()> {
     #[cfg(feature = "statev6")]
     ensure!(
         args.profile && std::env::args_os().len() == 2,
-        "Offline statev6 wallet supports --profile and synthetic fixtures only"
+        "Offline review wallet supports --profile and synthetic fixtures only"
     );
     if args.profile {
         let profile = serde_json::json!({
@@ -86,7 +86,9 @@ fn run() -> Result<()> {
         let profile = {
             let core = Backend::new(None)?.call(&["profile"])?;
             ensure!(
-                core["genesis_id"] == model::GENESIS_ID,
+                core["genesis_id"] == model::GENESIS_ID
+                    && core["chain_id"] == model::CHAIN
+                    && core["network"] == model::NETWORK,
                 "Development genesis mismatch"
             );
             let mut profile = profile;

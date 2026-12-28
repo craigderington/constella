@@ -358,7 +358,7 @@ int main(int argc, char **argv) {
     hex_enc(network_hex, tag, 8);
     printf("{\"mode\":\"offline-development\",\"network\":\"%s\",\"height\":%u,\"tip\":\"%s\",\"accounts\":%"
            "llu,\"map_root\":\"%s\",\"checkpoint\":\"%s\",\"blocks\":%u,\"txs\":%llu,\"escrow\":%llu,"
-           "\"science_paid\":%llu,\"science_claims\":%u",
+           "\"science_paid\":%llu,\"science_claims\":%" LEDGER_CLAIMS_PRI,
            network_hex, tip.height, tip_hex, (unsigned long long)accounts, root_hex, commitment_hex,
            ledger.blocks, (unsigned long long)ledger.txs, (unsigned long long)ledger.escrow,
            (unsigned long long)ledger.sci_paid, ledger.sci_claims);

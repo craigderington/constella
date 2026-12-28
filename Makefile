@@ -345,3 +345,89 @@ constella-state-dev-mainnet: $(CORE) $(RECOVERY_CORE) src/*.h src/*.inc src/stat
 
 disk-ledger-audit-mainnet: $(CORE) $(RECOVERY_CORE) src/*.h src/*.inc src/state_tree.c src/state_lmdb.c src/state_commitment.c tests/disk_ledger_audit.c tests/ledger_reference.c tests/fixtures/ledger-v5-before-owned.c src/cold_store.c src/state_snapshot.c
 	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=4 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o $@ $(CORE) $(RECOVERY_CORE) src/state_tree.c src/state_lmdb.c src/state_commitment.c src/cold_store.c src/state_snapshot.c tests/disk_ledger_audit.c tests/ledger_reference.c $(LDFLAGS)
+
+# Offline M6 validation only. No public node, production genesis or wallet keys.
+.PHONY: state-v6-test
+state-v6-test:
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=6 -Isrc -o "$$d/parent" $(CORE) \
+	  tests/test_parent_state.c src/state_tree.c src/state_commitment.c $(LDFLAGS); \
+	"$$d/parent" "$$d/w" wallet >"$$d/wallet"; \
+	"$$d/parent" "$$d/a" fresh >"$$d/expected"; \
+	"$$d/parent" "$$d/a" restart >"$$d/replayed"; cmp "$$d/expected" "$$d/replayed"; \
+	"$$d/parent" "$$d/b" orphan >"$$d/other"; cmp "$$d/expected" "$$d/other"; \
+	cat "$$d/expected"; \
+	cd explorer; env -u EXPLORER_TEST_DB STATE_V6_WALLET=$$(cat "$$d/wallet") STATE_V6_EXPECTED=$$(cat "$$d/expected") \
+	  go test -count=1 -mod=vendor -tags statev6 ./internal/proto ./internal/consensus
+
+V6_DISK_SRC = $(RECOVERY_CORE) src/state_tree.c src/state_lmdb.c src/state_commitment.c src/cold_store.c src/state_snapshot.c
+V6_DISK_FLAGS = -DCONSTELLA_NETWORK=6 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc
+.PHONY: state-v6-disk-test
+state-v6-disk-test:
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	$(CC) $(CFLAGS) $(V6_DISK_FLAGS) -o "$$d/parent" $(CORE) $(V6_DISK_SRC) tests/test_parent_state.c $(LDFLAGS); \
+	mkdir "$$d/state" "$$d/other" "$$d/wallet-state"; \
+	"$$d/parent" "$$d/w" wallet "$$d/wallet-state"; \
+	"$$d/parent" "$$d/a" fresh "$$d/state" >"$$d/expected"; \
+	"$$d/parent" "$$d/a" restart "$$d/state" >"$$d/replayed"; cmp "$$d/expected" "$$d/replayed"; \
+	"$$d/parent" "$$d/b" orphan "$$d/other" >"$$d/orphan"; cmp "$$d/expected" "$$d/orphan"; \
+	cat "$$d/expected"; \
+	$(CC) $(CFLAGS) $(V6_DISK_FLAGS) -o "$$d/counts" $(filter-out src/chain.c src/ledger.c,$(CORE)) $(V6_DISK_SRC) tests/test_science_counters.c $(LDFLAGS); \
+	"$$d/counts"
+
+# Local LMDB account-only workload. Run inside a fresh disposable directory.
+.PHONY: state-capacity-test
+state-capacity-test:
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	$(CC) $(CFLAGS) -O2 -Isrc -o "$$d/probe" tests/state_capacity.c \
+	  src/state_tree.c src/state_lmdb.c src/state_commitment.c src/blake2b.c \
+	  src/vendor/monocypher.c src/vendor/lmdb/mdb.c src/vendor/lmdb/midl.c $(LDFLAGS); \
+	cd "$$d"; ./probe
+
+.PHONY: state-v6-cursor-test state-v6-cursor-capped-test
+state-v6-cursor-test state-v6-cursor-capped-test:
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	$(CC) $(CFLAGS) $(V6_DISK_FLAGS) -o "$$d/cursor" $(filter-out src/chain.c,$(CORE)) $(V6_DISK_SRC) tests/test_state_cursor.c $(LDFLAGS); \
+	if [ "$@" = state-v6-cursor-capped-test ]; then bash tests/state_v6_cursor_limited.sh "$$d/cursor"; exit 0; fi; \
+	mkdir "$$d/real"; cp tests/fixtures/sync-fork.state-v6 "$$d/real/shares.state-v6-dev"; \
+	CONSTELLA_REINDEX=1 "$$d/cursor" "$$d/real" "$$d/deep"
+
+.PHONY: state-v6-restore-test
+state-v6-restore-test:
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	$(CC) $(CFLAGS) $(V6_DISK_FLAGS) -o "$$d/validator" $(CORE) $(V6_DISK_SRC) tools/state-validator.c $(LDFLAGS); \
+	(cd explorer && CGO_ENABLED=0 GOPROXY=off go build -buildvcs=false -mod=vendor -tags statev6 -o "$$d/explorer" ./cmd/state-explorer); \
+	cp tests/fixtures/sync-fork.state-v6 "$$d/history"; \
+	chmod 755 "$$d" "$$d/validator" "$$d/explorer"; chmod 644 "$$d/history"; \
+	bash tests/state_v6_restore.sh "$$d"
+
+# No daemon or wallet operations. Positive work belongs only to the distinct QA chain.
+.PHONY: review-v7-test
+review-v7-test:
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	for p in 7 8; do \
+	  flags="-DCONSTELLA_NETWORK=$$p -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc"; \
+	  $(CC) $(CFLAGS) $$flags -o "$$d/check$$p" $(CORE) $(V6_DISK_SRC) tests/test_review_v7.c $(LDFLAGS); \
+	  mkdir -m 700 "$$d/net$$p"; \
+	  "$$d/check$$p" "$$d/net$$p" fresh >"$$d/root$$p"; \
+	  "$$d/check$$p" "$$d/net$$p" restart >"$$d/reopen$$p"; cmp "$$d/root$$p" "$$d/reopen$$p"; \
+	  cat "$$d/root$$p"; \
+	  $(CC) $(CFLAGS) -DCONSTELLA_NETWORK=$$p -Isrc -o "$$d/probe$$p" $(filter-out src/chain.c,$(CORE)) src/node.c tests/network_probe.c src/state_tree.c src/state_commitment.c $(LDFLAGS); \
+	  "$$d/probe$$p" info >"$$d/info$$p.json"; \
+	done; \
+	"$$d/check7" "$$d/net8" foreign; "$$d/check8" "$$d/net7" foreign; \
+	python3 -IB tests/check_review_v7.py "$$d"; \
+	cd explorer; \
+	env -u EXPLORER_TEST_DB REVIEW_V7_ROOT=$$(cat "$$d/root7") go test -mod=vendor -count=1 -tags protocolv7 ./...; \
+	env -u EXPLORER_TEST_DB REVIEW_V7_ROOT=$$(cat "$$d/root8") go test -mod=vendor -count=1 -tags protocolv7,fixturev7 ./...; \
+	for tags in fixturev7 protocolv7,statev6 protocolv7,mainnet protocolv7,protocolv5; do \
+	  if go build -mod=vendor -tags "$$tags" ./internal/proto >"$$d/invalid" 2>&1; then echo "accepted incompatible tags: $$tags"; exit 1; fi; \
+	  grep -q invalidNetworkTags "$$d/invalid" || { cat "$$d/invalid"; exit 1; }; \
+	done
+
+# Build only for the network-isolated integration runner.
+.PHONY: review-relay-fixture
+review-relay-fixture:
+	@test -n "$(RELAY_QA)" && test -d "$(RELAY_QA)"
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=8 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o "$(RELAY_QA)/node" $(CORE) $(V6_DISK_SRC) src/node.c tests/review_relay.c $(LDFLAGS)
+	cd explorer && CGO_ENABLED=0 GOPROXY=off go test -mod=vendor -buildvcs=false -tags protocolv7,fixturev7 -c -o "$(RELAY_QA)/explorer.test" ./cmd/explorer

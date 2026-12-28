@@ -11,6 +11,23 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
+MAINNET_DEPLOY = (
+    'compose.yml', 'compose.v7.yml', 'relay-mini.env.example', 'compose.miner.yml', 'compose.miner-v7.yml', 'compose.observatory.yml', 'compose.peers.yml',
+    'compose.stats.yml', 'compose.relay.yml', 'mainnet.env.example', 'preflight.py', 'stats_check.py', 'web_check.py',
+)
+MAINNET_DOCS = (
+    'whitepaper.md', 'mainnet-readiness.md', 'mainnet-runbook.md', 'pre-mainnet-status.md',
+    'launch-risks.md', 'mainnet-host-reuse-cutover.md', 'mainnet-launch-decisions.md',
+    'mainnet-cutover-2027-01-01.md', 'mainnet-queue.md', 'mainnet-protocol-readiness.md',
+    'mainnet-fleet-readiness.md', 'mainnet-web-readiness.md', 'mainnet-stats-readiness.md',
+    'mainnet-dec27-validation.md', 'mainnet-evidence-reuse.md', 'ten-year-storage.md',
+    'state-v6-development.md', '500k-recovery-qualification.md',
+    'mainnet-review-2026-12-28.md', 'mainnet-v7-review.md',
+    'authenticated-sql-integration.md', 'catasterism-observatory.md',
+    'disk-ledger-integration.md', 'economic-growth-qualification.md',
+    'observatory-node.md', 'recovery-qualification.md', 'recovery.md',
+    'snapshot-synchronization.md', 'storage-lifecycle.md', 'testnet-recovery-1.md',
+)
 
 
 def sha(path):
@@ -27,26 +44,37 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
+def operator_files():
+    # Never walk a directory where an operator may have saved a real env file.
+    return (['deploy/mainnet/' + name for name in MAINNET_DEPLOY] +
+            ['docs/' + name for name in MAINNET_DOCS] +
+            ['release/storage-roadmap.json', 'release/mainnet-candidate.json', 'release/mainnet-v7.json',
+             'tools/mainnet-miner.py', 'tools/mainnet_evidence.py', 'tools/mainnet_release_check.py',
+             'deploy/public-testnet/Dockerfile.temperature',
+             'deploy/public-testnet/temperature.sh'])
+
+
+def copy_operator_files(out):
+    for name in operator_files():
+        path = ROOT / name
+        require(path.is_file() and path.resolve() == path, 'unsafe or missing operator input: ' + name)
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, out / name)
+
+
 def source_archive(out):
     spec = importlib.util.spec_from_file_location('recovery_package', ROOT / 'tools/package-recovery-testnet.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    additional = ['tools/node-kit.py', 'tools/package-node-kit.py', 'tools/qualify-mainnet-wallet.py',
-                  'docs/whitepaper.md', 'docs/pre-mainnet-status.md', 'docs/launch-risks.md',
-                  'docs/node-operator.md', 'docs/mainnet-runbook.md', 'release/mainnet-candidate.json',
-                  'tests/test_node_kit.py',
-                  'tools/render-whitepaper.py', 'tools/smoke-node-kit.py',
-                  'tools/mainnet-miner.py', 'tests/test_mainnet_miner.py', 'tests/bench_accounts.c',
-                  'tests/test_mainnet_preflight.py', 'docs/mainnet-host-reuse-cutover.md',
-                  'docs/mainnet-launch-decisions.md',
-                  'tests/fixtures/sync-fork.mainnet-v5-retired-20261120',
-                  'docs/500k-recovery-qualification.md']
-    files = sorted(set(module.source_files() + [n for n in additional if (ROOT / n).is_file()] +
-                       [str(p.relative_to(ROOT)) for p in (ROOT / 'deploy/mainnet').rglob('*') if p.is_file()]))
+    additional = ['docs/node-operator.md', 'tests/test_review_v7.c', 'tests/check_review_v7.py',
+                  'tests/review_relay.sh', 'tests/review_relay.c', 'tests/test_mainnet_evidence.py',
+                  'tests/test_mainnet_v7_miner.py']
+    files = sorted({n for n in module.source_files() if not n.startswith('deploy/mainnet/')}
+                   | set(operator_files()) | set(additional))
     with tarfile.open(out, 'x') as archive:
         for name in files:
             path = ROOT / name
-            require(not path.is_symlink() and path.is_file(), 'unsafe source input: ' + name)
+            require(path.resolve() == path and path.is_file(), 'unsafe source input: ' + name)
             require(path.name.lower() not in ('agents.md', 'claude.md') and path.suffix not in ('.env', '.key', '.pem'), 'private source input')
             info = archive.gettarinfo(str(path), arcname=name)
             info.mtime = info.uid = info.gid = 0
@@ -141,6 +169,8 @@ def main():
         else:
             require(smoke['host_architecture'] == 'x86_64', 'AMD64 qualification required')
             expected_artifacts = smoke['native_artifacts']
+        required = set(files) if args.architecture == 'arm64' else set(files) - {'constella-wallet'}
+        require(set(expected_artifacts) == required, 'incomplete or unexpected native artifact inventory')
         for name, info in expected_artifacts.items():
             require(sha(files[name]) == info['sha256'], 'qualified native binary changed: ' + name)
         if args.architecture == 'amd64':
@@ -174,17 +204,9 @@ def main():
     (out / 'Dockerfile').write_text('FROM scratch\nCOPY bin/constella /constella\nCOPY licenses /licenses\nENV CONSTELLA_DATA=/data CONSTELLA_MINE=0\nENTRYPOINT ["/constella"]\n')
     if args.network == 'mainnet':
         (out / 'Dockerfile.explorer').write_text('FROM scratch\nCOPY bin/constella-explorer /explorer\nCOPY licenses /licenses\nENTRYPOINT ["/explorer"]\n')
-        shutil.copytree(ROOT / 'deploy/mainnet', out / 'deploy/mainnet')
-        (out / 'deploy/public-testnet').mkdir(parents=True)
-        for name in ('Dockerfile.temperature', 'temperature.sh'):
-            shutil.copy2(ROOT / 'deploy/public-testnet' / name, out / 'deploy/public-testnet' / name)
-        (out / 'tools').mkdir()
-        shutil.copy2(ROOT / 'tools/mainnet-miner.py', out / 'tools/mainnet-miner.py')
-        (out / 'docs').mkdir()
-        for name in ('whitepaper.md', 'mainnet-readiness.md', 'mainnet-runbook.md',
-                     'pre-mainnet-status.md', 'launch-risks.md',
-                     'mainnet-host-reuse-cutover.md', 'mainnet-launch-decisions.md'):
-            shutil.copy2(ROOT / 'docs' / name, out / 'docs' / name)
+        copy_operator_files(out)
+        for name in operator_files():
+            require(sha(out / name) == provenance['source_sha256'][name], 'operator input changed: ' + name)
     (out / '.dockerignore').write_text('**\n!Dockerfile\n!Dockerfile.explorer\n!bin/\n!bin/constella\n!bin/constella-explorer\n!licenses/\n!licenses/**\n!deploy/\n!deploy/public-testnet/\n!deploy/public-testnet/temperature.sh\n')
     manifest = {'format': 1, 'kind': 'native_node_kit', 'network': network, 'architecture': args.architecture,
                 'provenance': provenance, 'files': {str(p.relative_to(out)): sha(p) for p in sorted(out.rglob('*')) if p.is_file()}}

@@ -11,7 +11,12 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = 'constella-mainnet-v5-miner'
+PROJECT = 'constella-mainnet-v5-miner'  # Emergency hold for existing v5 projects.
+REVIEW_PROJECT = 'constella-mainnet-v7-miner'
+REVIEW_CHAIN = '9f2becd0017a600e'
+REVIEW_GENESIS = '49779ddff252a324863f0e86833ce54338eff8dfb8c727d75db5e914df9a8787'
+# No reviewed release manifest exists yet. Never trust a pin supplied by that manifest.
+QUALIFIED_MANIFEST_SHA256 = None
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 LAUNCH_TARGET_UTC = 1798761600  # 2027-01-01T00:00:00Z
 
@@ -20,9 +25,39 @@ def require(ok, message):
     if not ok: raise ValueError(message)
 
 
+def unique_fields(items):
+    fields = dict(items)
+    require(len(fields) == len(items), 'duplicate manifest field')
+    return fields
+
+
+def check_release_identity(network):
+    """One launch time, bound to the new profile. Never release a retained v5 image."""
+    require(type(network.get('genesis_time')) is int and
+            network.get('genesis_time') == LAUNCH_TARGET_UTC, 'wrong genesis time for January target')
+    require(network.get('network') == 'mainnet-v7' and network.get('protocol_version') == 7 and
+            network.get('chain_id') == REVIEW_CHAIN and network.get('genesis_id') == REVIEW_GENESIS,
+            'wrong profile; requalify after any identity change')
+    require(network.get('activation') == 'network_wide_earliest_start' and
+            all(type(network.get(k)) is int and network[k] == LAUNCH_TARGET_UTC
+                for k in ('minimum_share_time', 'minimum_live_arrival_time')),
+            'network-wide earliest-start rule required')
+
+
 def genesis_reached(network, now):
     start = network.get('genesis_time')
     return type(start) is int and 0 < start <= now.timestamp()
+
+
+def check_first_miner(network, hostname, payout):
+    """Independent operator checks still bind the physical host to its payout key."""
+    require(network.get('first_miner') == 'TON618' and
+            network.get('first_miner_public_relay') is False and
+            hostname.split('.', 1)[0].lower() == 'ton618',
+            'genesis bootstrap is reserved for TON618, mining only')
+    require(isinstance(payout, str) and re.fullmatch(r'[a-f0-9]{64}', payout) and
+            int(payout, 16) and network.get('first_miner_payout') == payout,
+            'missing or different commissioned TON618 payout key')
 
 
 def checkpoint_ok(public, local, network, now, genesis=False):
@@ -37,7 +72,7 @@ def checkpoint_ok(public, local, network, now, genesis=False):
             if not 0 <= age < 90: return False
         if type(local['height']) is not int or local['height'] < 0: return False
         if meta['height'] != str(local['height']) or meta['tip'] != local['tip']: return False
-        if not re.fullmatch(r'[a-f0-9]{64}', local['tip']): return False
+        if not re.fullmatch(r'[a-f0-9]{64}', local['tip']) or not int(local['tip'], 16): return False
         if not local['accounts'] or not all(
                 re.fullmatch(r'0|[1-9][0-9]{0,19}', row[k]) and int(row[k]) < 2**64
                 for row in local['accounts'].values() for k in ('amount', 'nonce', 'next')): return False
@@ -54,21 +89,23 @@ def checkpoint_ok(public, local, network, now, genesis=False):
 
 def check_commissioning(config, network, node, helper):
     """Release only the reviewed Linux pair. Emergency hold stays independent."""
-    thermal = PROJECT + '-thermal'
+    project = REVIEW_PROJECT if network.get('network') == 'mainnet-v7' else PROJECT
+    thermal = project + '-thermal'
     expected_mounts = {
-        'node': {('/data', PROJECT + '-data', True), ('/thermal', thermal, False)},
+        'node': {('/data', project + '-data', True), ('/thermal', thermal, False)},
         'temperature': {('/thermal', thermal, True)},
     }
     for service, container in [('node', node), ('temperature', helper)]:
         spec = config['services'][service]
         labels = container['Config']['Labels']
-        require(labels.get('com.docker.compose.project') == PROJECT and
+        require(labels.get('com.docker.compose.project') == project and
                 labels.get('com.docker.compose.service') == service, 'wrong project or service')
         require(container['State']['Running'] and not any(container['State'].get(k) for k in ('Paused', 'Restarting', 'OOMKilled')) and
                 re.fullmatch(r'sha256:[a-f0-9]{64}', spec['image']) and
                 container['Image'] == spec['image'], 'unhealthy or unexpected ' + service + ' image')
         host = container['HostConfig']
-        require(host['Memory'] == int(spec['mem_limit']) and host['NanoCpus'] == int(float(spec['cpus']) * 1e9) and
+        require(host['Memory'] == int(spec['mem_limit']) and host['MemorySwap'] == host['Memory'] and
+                host['NanoCpus'] == int(float(spec['cpus']) * 1e9) and
                 host['ReadonlyRootfs'], 'unexpected resource limits or writable root on ' + service)
         env = dict(s.split('=', 1) for s in container['Config']['Env'])
         require(spec['environment'].items() <= env.items(), service + ' differs from rendered Compose environment')
@@ -78,6 +115,10 @@ def check_commissioning(config, network, node, helper):
                 all(m['Type'] == 'volume' or (m['Type'] == 'tmpfs' and m['Destination'] == '/tmp')
                     for m in container['Mounts']), 'wrong mainnet data or thermal mounts')
         if service == 'temperature':
+            if project == REVIEW_PROJECT:
+                require(container['Config'].get('Entrypoint') == spec['entrypoint'] and
+                        container['State'].get('Health', {}).get('Status') == 'healthy',
+                        'v7 helper must initialize the mining hold before sampling')
             require(host['NetworkMode'] == 'none' and
                     env.get('SENSOR_NAME') and 'SOURCE_FILE' not in env and 'THERMAL_OUTPUT' not in env,
                     'expected isolated native Linux hwmon helper')
@@ -89,7 +130,7 @@ def check_commissioning(config, network, node, helper):
         require(host['RestartPolicy']['Name'] == 'no', 'disable automatic mining restart')
         require(env['CONSTELLA_DUTY'] == '25' and env['CONSTELLA_THREADS'] == '2' and
                 env['CONSTELLA_BATTERY_PAUSE'] == '1', 'expected initial 25% duty, two workers and battery pause')
-        require(env['CONSTELLA_PRIVATE_NET'] == '0' and
+        require(env['CONSTELLA_PRIVATE_NET'] == '0' and not env.get('CONSTELLA_ADVERTISE') and
                 set(env['CONSTELLA_PEERS'].split(',')) == set(network['bootstrap']),
                 'expected approved mainnet peers')
         bindings = {k: v for k, v in node['NetworkSettings']['Ports'].items() if v}
@@ -109,20 +150,21 @@ def main():
     parser.add_argument('--receipt', type=Path)
     args = parser.parse_args()
     manifest = args.manifest.read_bytes()
-    network = json.loads(manifest)
-    require(network['network'] == 'mainnet-v5' and network['chain_id'] == 'c3a06d881699acdf', 'wrong profile; requalify after any identity change')
+    network = json.loads(manifest, object_pairs_hook=unique_fields)
+    legacy = network.get('network') == 'mainnet-v5' and network.get('chain_id') == 'c3a06d881699acdf'
+    require(legacy or (network.get('network') == 'mainnet-v7' and network.get('chain_id') == REVIEW_CHAIN),
+            'wrong profile; requalify after any identity change')
+    project = PROJECT if legacy else REVIEW_PROJECT
+    template = 'compose.miner.yml' if legacy else 'compose.miner-v7.yml'
     require(re.fullmatch(r'sha256:[a-f0-9]{64}', args.expected_image), 'pin the full qualified image ID')
     if args.action == 'release':
         require(network['mainnet_approved'] is True and network['network_frozen'] is True, 'mainnet is not approved/frozen; mining stays held')
-        require(not network.get('launch_hold'), 'mainnet launch hold remains in effect')
-        require(network.get('genesis_time') == LAUNCH_TARGET_UTC, 'wrong genesis time for January target')
-        # This pin still describes the November binary. No packet can release until
-        # a replacement identity and its compiled profile are qualified together.
-        require(network['genesis_time'] == 1795996800 and
-                network['genesis_id'] == 'd7038d69d89efe5dd79c80cecfdd61771ac146e5644e39de3e225067398cc7fa',
-                'wrong genesis; requalify after any identity change')
+        require(network.get('launch_hold') is False, 'mainnet launch hold remains in effect')
+        check_release_identity(network)
         require(network.get('status') == 'approved' and network.get('qa_only', False) is False,
                 'only the final approved release is eligible')
+        require(hashlib.sha256(manifest).hexdigest() == QUALIFIED_MANIFEST_SHA256,
+                'manifest has no independently qualified packet pin')
         require(genesis_reached(network, dt.datetime.now(dt.timezone.utc)), 'genesis time missing or not reached')
         require(args.checkpoint_client and args.explorer and args.receipt, 'release needs matching client, approved Explorer and a new receipt path')
         require(args.explorer.startswith('https://') and args.explorer.rstrip('/') == network['explorer'].rstrip('/'),
@@ -130,8 +172,8 @@ def main():
         require(not args.receipt.exists(), 'never overwrite release evidence')
         require(not any(k.startswith('MAINNET_') for k in os.environ),
                 'clear inherited MAINNET_ variables so they cannot override the miner env file')
-    compose = DOCKER + ['compose', '--env-file', str(args.env_file.resolve()), '-p', PROJECT,
-                        '-f', str(ROOT / 'deploy/mainnet/compose.miner.yml')]
+    compose = DOCKER + ['compose', '--env-file', str(args.env_file.resolve()), '-p', project,
+                        '-f', str(ROOT / 'deploy/mainnet' / template)]
     def run(command):
         return subprocess.check_output(command, text=True, timeout=45).strip()
     def cp(*command): return run(compose + list(command))
@@ -142,7 +184,7 @@ def main():
         require(identifier and '\n' not in identifier, 'one running physical miner required')
         node = json.loads(run(DOCKER + ['inspect', identifier]))[0]
         env = dict(s.split('=', 1) for s in node['Config']['Env'])
-        require(node['Config']['Labels'].get('com.docker.compose.project') == PROJECT, 'wrong miner project')
+        require(node['Config']['Labels'].get('com.docker.compose.project') == project, 'wrong miner project')
         require(node['Image'] == args.expected_image and node['State']['Running'] and not node['State']['OOMKilled'], 'wrong image or unhealthy miner')
         require(env.get('CONSTELLA_MINE') == '1' and env.get('CONSTELLA_TEMP_FILE') == '/thermal/mining_cpu_millidegrees', 'expected a held physical miner')
         require(re.fullmatch(r'[a-f0-9]{64}', env.get('CONSTELLA_ADDR', '')), 'invalid payout key')
@@ -157,6 +199,8 @@ def main():
         return json.loads(run(DOCKER + ['inspect', identifier]))[0]
     helper = inspect_helper()
     check_commissioning(config, network, node, helper)
+    if args.genesis_bootstrap:
+        check_first_miner(network, os.uname().nodename, env['CONSTELLA_ADDR'])
     helper_exec = DOCKER + ['exec', helper['Id'], 'sh']
     run(helper_exec + ['-ec', 'test ! -e /thermal/mining_cpu_millidegrees; test ! -L /thermal/mining_cpu_millidegrees'])
     local = json.loads(run([str(args.checkpoint_client.resolve()), '127.0.0.1:7045', env['CONSTELLA_ADDR']]))
@@ -172,6 +216,8 @@ def main():
     again, current_env = inspect()
     current_helper = inspect_helper()
     check_commissioning(config, network, again, current_helper)
+    if args.genesis_bootstrap:
+        check_first_miner(network, os.uname().nodename, current_env['CONSTELLA_ADDR'])
     require((current_helper['Id'], current_helper['State']['StartedAt']) == (helper['Id'], helper['State']['StartedAt']),
             'helper changed during check; stays held')
     require((again['Id'], again['Image'], again['State']['StartedAt'], current_env) == (node['Id'], node['Image'], node['State']['StartedAt'], env), 'miner changed during check; stays held')

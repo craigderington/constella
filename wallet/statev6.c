@@ -5,10 +5,19 @@
 #include <stdio.h>
 #include <string.h>
 
+#if CONSTELLA_NETWORK == 7
+#define REVIEW_NETWORK "mainnet-v7"
+_Static_assert(SHARE_VERSION == 7 && BLOCK_K == 6 && GENESIS_BITS == 384 &&
+               GENESIS_TIME == 1798761600ULL && NET_MAGIC == 0x4d375443u &&
+               NETWORK_MARKER == 9 && SHARE_SIZE == 156 && SHARE_HDR == 148,
+               "unexpected January review profile");
+#else
+#define REVIEW_NETWORK "statev6"
 _Static_assert(CONSTELLA_NETWORK == 6 && SHARE_VERSION == 6 && BLOCK_K == 6 &&
                GENESIS_BITS == 384 && GENESIS_TIME == 1798761600ULL &&
                NET_MAGIC == 0x4d365443u && NETWORK_MARKER == 8 &&
                SHARE_SIZE == 156 && SHARE_HDR == 148, "unexpected statev6 profile");
+#endif
 
 static int fail(void) {
     puts("{\"ok\":false,\"error\":\"Invalid offline statev6 fixture or unsupported operation\"}");
@@ -33,6 +42,9 @@ static int fixture(tx_t *tx) {
         tx_sign_with(tx, sk, tag);
         if (tx_check_sig(tx) == 0) rejected = 0;
     }
+    tx_chain_tag(tag, SHARE_VERSION == 7 ? 6 : 7, 6, 384, GENESIS_TIME);
+    tx_sign_with(tx, sk, tag);
+    if (tx_check_sig(tx) == 0) rejected = 0;
     tx_sign(tx, sk);
     crypto_wipe(sk, sizeof sk);
     return rejected;
@@ -49,7 +61,7 @@ int constella_wallet_main(int argc, char **argv) {
                            .bits = GENESIS_BITS, .rsv = NETWORK_MARKER};
         share_id(hash, &genesis);
         hex_enc(id, hash, sizeof hash);
-        printf("{\"ok\":true,\"api\":1,\"network\":\"statev6\",\"offline_only\":true,"
+        printf("{\"ok\":true,\"api\":1,\"network\":\"" REVIEW_NETWORK "\",\"offline_only\":true,"
                "\"chain_id\":\"%s\",\"genesis_id\":\"%s\",\"genesis_time\":%llu,"
                "\"wire_magic\":\"%08x\",\"marker\":%d,\"share_size\":%d,\"protocol_version\":%d}\n",
                chain, id, (unsigned long long)GENESIS_TIME, NET_MAGIC, NETWORK_MARKER,

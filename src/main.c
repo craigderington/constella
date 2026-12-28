@@ -41,6 +41,10 @@ int main(int argc, char **argv) {
                BLOCK_K == 5 ? "testnet" : "mainnet", chain);
         return 0;
     }
+#if SHARE_VERSION == 7
+    fputs("mainnet-v7 review build permits --version only\n", stderr);
+    return 1;
+#endif
     if (cmd && !strcmp(cmd, "--resolve-seed")) return resolve_main(argc, argv);
     if (cmd && !strcmp(cmd, "wallet"))  return cli_wallet(argc, argv);
     if (cmd && !strcmp(cmd, "balance")) return cli_balance(argc, argv);

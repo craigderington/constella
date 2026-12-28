@@ -36,8 +36,8 @@ func TestScienceClaimCounterEncoding(t *testing.T) {
 		ok    bool
 	}{
 		{"4294967295", true},
-		{"4294967296", proto.ShareVersion == 6},
-		{"18446744073709551615", proto.ShareVersion == 6},
+		{"4294967296", proto.HasParentState},
+		{"18446744073709551615", proto.HasParentState},
 		{"18446744073709551616", false},
 		{"-1", false},
 	} {

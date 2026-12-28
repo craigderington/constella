@@ -62,6 +62,20 @@ jobs:
         run: make state-sql-test
       - name: Experimental snapshot, archive and partition lifecycle
         run: make state-lifecycle-test
+      - name: Offline activation and parent-state checks
+        run: |
+          unset EXPLORER_TEST_DB
+          make state-v6-test state-v6-disk-test state-v6-cursor-test
+          (cd explorer && go test -mod=vendor -race -count=1 -tags statev6 ./...)
+          cargo test --offline --locked --manifest-path wallet/Cargo.toml --features statev6
+          bash tests/state_v6_sql.sh
+          make state-v6-restore-test
+      - name: January review identity and isolated proof fixture
+        run: |
+          unset EXPLORER_TEST_DB
+          make review-v7-test
+          cargo test --offline --locked --manifest-path wallet/Cargo.toml --features mainnet-v7
+          bash tests/review_relay.sh
       - name: Six-profile protocol and crypto interoperability
         run: make protocol-test
       - name: Optional C observation and isolated peer mesh
@@ -75,7 +89,8 @@ jobs:
           python3 -B tools/qualify-mainnet-wallet.py \
             --rustc "$(rustup which rustc)" --out release/local/mainnet-wallet
           python3 -B -m unittest discover -s tests -p test_node_kit.py -v
-          python3 -B -m unittest discover -s tests -p test_mainnet_miner.py -v
+          python3 -B -m unittest discover -s tests -p 'test_mainnet*.py' -v
+          node --test tests/countdown.test.cjs
       - name: Build public node, Explorer and real-temperature helper
         run: |
           export VCS_REF=$(git rev-parse HEAD)

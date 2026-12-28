@@ -61,8 +61,8 @@ def endpoint(value, lab=False):
 
 def initialize(args, manifest):
     network = manifest['network']
-    if network['network'] == 'mainnet-v5' and not network['mainnet_approved']:
-        require(args.lab, 'mainnet candidate is for isolated qualification; public launch has not been approved')
+    if network['network'] == 'mainnet-v5' or network.get('chain_id') == 'c3a06d881699acdf':
+        require(args.lab, 'November mainnet candidate is permanently restricted to the isolated lab')
     peer = endpoint(args.peer, args.lab)
     expected_arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     require(platform.system() == 'Linux' and expected_arch == manifest['architecture'], 'use this architecture native Linux kit; macOS needs a Linux VM')
@@ -132,6 +132,9 @@ def main():
         initialize(args, manifest)
     else:
         state = load_state(args.state)
+        if args.command == 'start' and manifest['network']['chain_id'] == 'c3a06d881699acdf':
+            require(state.get('lab') is True, 'November candidate requires isolated lab state')
+            endpoint(state['peer'], lab=True)
         compose = ['compose', '-p', state['project'], '-f', str(args.state.resolve() / 'compose.json')]
         # Refuse hand-edited config that would add another service, use a remote
         # image, enable mining or mount a host path. Inspect resolved config first.
@@ -146,6 +149,11 @@ def main():
         require(config['volumes'][source]['name'] == expected_volume, 'unexpected data volume')
         require(all(p['host_ip'] == '127.0.0.1' for p in node['ports']), 'kit ports must remain loopback')
         if args.command == 'start':
+            if state.get('lab'):
+                require(set(node['networks']) == {'default'} and
+                        config['networks']['default'].get('internal') is True and
+                        node['environment']['CONSTELLA_PRIVATE_NET'] == '1',
+                        'lab node requires an isolated network')
             print(run(*compose, 'up', '-d', '--no-build', '--pull', 'never', 'node'))
         elif args.command == 'stop':
             print(run(*compose, 'stop', 'node'))

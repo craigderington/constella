@@ -259,7 +259,7 @@ func (x *Indexer) onShareAt(ctx context.Context, raw []byte, now int64) {
 	if err != nil {
 		return
 	}
-	added, missing, err := x.chain.AddAt(m, now)
+	added, missing, err := x.chain.AddLiveAt(m, now)
 	if missing != nil {
 		x.requestChain(false)
 		return

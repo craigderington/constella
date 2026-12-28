@@ -1,4 +1,4 @@
-//go:build !statev6
+//go:build !statev6 && !protocolv7
 
 package consensus
 

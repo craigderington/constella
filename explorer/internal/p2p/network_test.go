@@ -23,6 +23,9 @@ func networkVector(t *testing.T) map[string]string {
 	if proto.NetworkHeader == "network_state_v6.h" {
 		filename = "network-state-v6.json"
 	}
+	if proto.ShareVersion == 7 {
+		filename = "network-v7.json"
+	}
 	raw, err := os.ReadFile("../../../tests/fixtures/" + filename)
 	if err != nil {
 		t.Fatal(err)

@@ -12,8 +12,3 @@ const (
 	NetworkHeader    = "network_state_v6.h"
 	parentStateBytes = 32
 )
-
-type parentField struct{ ParentState Hash }
-
-func (s *Share) writeParent(b []byte) { copy(b, s.ParentState[:]) }
-func (s *Share) readParent(b []byte)  { copy(s.ParentState[:], b) }

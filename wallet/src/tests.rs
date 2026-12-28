@@ -587,7 +587,9 @@ fn mining_receipt_migration_keeps_pending_transactions_and_locking() {
 #[test]
 fn selected_network_has_separate_keys_receipts_and_labels() {
     use model::{DEFAULT_EXPLORER, DEFAULT_PEER, KEY_PATH, MINING_STATE_PATH, NETWORK, STATE_PATH};
-    assert!(KEY_PATH.contains(if cfg!(feature = "statev6") {
+    assert!(KEY_PATH.contains(if cfg!(feature = "mainnet-v7") {
+        "mainnet-v7"
+    } else if cfg!(feature = "statev6") {
         "state-v6-dev"
     } else if cfg!(feature = "mainnet") {
         "mainnet"
@@ -603,12 +605,19 @@ fn selected_network_has_separate_keys_receipts_and_labels() {
         "c3a06d881699acdf",
         "6eb22e34e13a3a2f",
         "36f50d32d358c7c1",
+        "9f2becd0017a600e",
     ] {
         let mut state = Store::memory().data;
         state["chain_id"] = json!(chain);
         assert_eq!(Store::validate(&state).is_ok(), chain == CHAIN);
     }
-    if cfg!(feature = "statev6") {
+    if cfg!(feature = "mainnet-v7") {
+        assert_eq!(CHAIN, "9f2becd0017a600e");
+        assert_eq!(NETWORK, "mainnet-v7");
+        assert!(STATE_PATH.contains("mainnet-v7"));
+        assert!(MINING_STATE_PATH.contains("mainnet-v7"));
+        assert!(DEFAULT_PEER.is_empty() && DEFAULT_EXPLORER.is_empty());
+    } else if cfg!(feature = "statev6") {
         assert_eq!(CHAIN, "36f50d32d358c7c1");
         assert_eq!(NETWORK, "statev6");
         assert!(STATE_PATH.contains("statev6"));
@@ -679,6 +688,7 @@ fn foreign_review_and_history_cannot_change_wallet_state() {
         "c3a06d881699acdf",
         "6eb22e34e13a3a2f",
         "36f50d32d358c7c1",
+        "9f2becd0017a600e",
     ] {
         if chain == CHAIN {
             continue;

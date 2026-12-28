@@ -29,12 +29,13 @@ const (
 	MaxFuture    = 7200
 	KMax         = 1 << 40
 
-	ShareHdr  = 116 + parentStateBytes
-	ShareSize = ShareHdr + 8
-	MaxTx     = 16
-	TxSize    = 152
-	FrameHdr  = 7
-	MaxPay    = 4096
+	HasParentState = parentStateBytes != 0
+	ShareHdr       = 116 + parentStateBytes
+	ShareSize      = ShareHdr + 8
+	MaxTx          = 16
+	TxSize         = 152
+	FrameHdr       = 7
+	MaxPay         = 4096
 )
 
 // Science-lane constants (SCI_* in src/params.h). params_test.go asserts these
@@ -251,6 +252,9 @@ func ChainIDHex() string {
 // NetworkName keeps the offline development profile separate even when it
 // shares the sextuplet threshold with a mainnet profile.
 func NetworkName() string {
+	if NetworkHeader == "network_fixture_v7.h" {
+		return "fixture-v7"
+	}
 	if ShareVersion == 6 {
 		return "statev6"
 	}

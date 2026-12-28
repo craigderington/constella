@@ -49,6 +49,12 @@ func TestChainID(t *testing.T) {
 	if ShareVersion == 6 {
 		want = "36f50d32d358c7c1"
 	}
+	if ShareVersion == 7 {
+		want = "9f2becd0017a600e"
+	}
+	if NetworkHeader == "network_fixture_v7.h" {
+		want = "fc1d8c0f5e9350d7"
+	}
 	if NetworkHeader == "network_testnet_recovery_1.h" {
 		want = "743c9132822e62ea"
 	}

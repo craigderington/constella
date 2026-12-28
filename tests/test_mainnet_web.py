@@ -61,21 +61,30 @@ class Web(unittest.TestCase):
         return response
 
     def test_packet_modes_do_not_overlap(self):
-        packet = dict(network="mainnet-v5", explorer=web.ORIGIN, genesis_time=1798761600,
-                      chain_id=CHAIN, genesis_id=GENESIS, network_frozen=True, mainnet_approved=True)
-        self.assertEqual(web.identity(packet, False, True), (CHAIN, GENESIS))
+        packet = json.loads((ROOT / "release/mainnet-v7.json").read_text())
+        expected = packet["chain_id"], packet["genesis_id"]
+        with self.assertRaises(ValueError):
+            web.identity(packet, False, True)
+        packet.update(network_frozen=True, mainnet_approved=True, status="approved", launch_hold=False)
+        self.assertEqual(web.identity(packet, False, True), expected)
         for override in (dict(genesis_time=1795996800), dict(network_frozen=False), dict(mainnet_approved=1),
-                         dict(launch_hold="pending"), dict(chain_id="6eb22e34e13a3a2f"),
+                         dict(launch_hold="pending"), dict(launch_hold=None), dict(status="queued"),
+                         dict(chain_id="6eb22e34e13a3a2f"), dict(chain_id="e46fea4617869975"),
                          dict(chain_id="36f50d32d358c7c1"),
                          dict(genesis_id="4dd630a479d6cc512cd155644ac61fdc9e0c931aeb6bdaefa2e4a502efc063eb"),
-                         dict(network="testnet"), dict(qa_only=True), dict(chain_id=CHAIN.upper()),
-                         dict(genesis_id="0" * 64)):
+                         dict(network="testnet"), dict(network="mainnet-v5"), dict(qa_only=True), dict(chain_id=CHAIN.upper()),
+                         dict(genesis_id="0" * 64), dict(network="mainnet-v6"), dict(network="mainnet-v8"),
+                         dict(chain_id="fc1d8c0f5e9350d7"), dict(minimum_share_time=web.TARGET - 1),
+                         dict(minimum_live_arrival_time=float(web.TARGET)), dict(share_size=124),
+                         dict(activation="miner_only")):
             with self.subTest(override), self.assertRaises(ValueError):
                 web.identity(packet | override, False, False)
-        packet.update(qa_only=True, network_frozen=False, mainnet_approved=False)
+        packet.update(chain_id=CHAIN, genesis_id=GENESIS, qa_only=True, network_frozen=False, mainnet_approved=False)
         self.assertEqual(web.identity(packet, True, False), (CHAIN, GENESIS))
         with self.assertRaises(ValueError):
             web.identity(packet, True, True)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            web.decode('{"mainnet_approved":false,"mainnet_approved":true}')
 
     def test_genesis_requires_positive_probe_and_zero_state(self):
         self.assertEqual(web.check(self.get, CHAIN, GENESIS, "genesis")["height"], "0")
@@ -110,6 +119,9 @@ class Web(unittest.TestCase):
         self.state.update(height=1, tip=tip, proofs=[dict(height=1, id=tip, prev=GENESIS)])
         self.assertEqual(web.check(self.get, CHAIN, GENESIS, "active", 0)["tip"], tip)
         with self.assertRaises(ValueError):
+            web.ledger(self.stats | dict(meta=self.meta | dict(height="2", known="2")),
+                       [], CHAIN, GENESIS, "active", 0)
+        with self.assertRaises(ValueError):
             web.check(self.get, CHAIN, GENESIS, "active", 1)
         self.meta["blocks"] = "1"
         block = dict(id=tip, height=1, main=True, block=True)
@@ -135,6 +147,54 @@ class Web(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose needed for offline rendering")
 class Deployment(unittest.TestCase):
+    def test_v7_staging_preserves_separate_data_and_roles(self):
+        env = dict(PATH=os.environ["PATH"], MAINNET_NODE_IMAGE="node:fake", MAINNET_PEERS="qa.invalid:7045",
+                   MAINNET_DB_PASSWORD="synthetic", MAINNET_EXPLORER_IMAGE="explorer:fake",
+                   MAINNET_RELAY_IMAGE="sha256:" + "a"*64, MAINNET_TEMP_IMAGE="helper:fake",
+                   MAINNET_MINING_ADDRESS="a"*64, MAINNET_SENSOR_NAME="coretemp")
+        def render(*files, settings="/dev/null"):
+            args = ["docker", "compose", "--env-file", settings]
+            for file in files:
+                args.extend(["-f", file])
+            return json.loads(subprocess.check_output(args + ["config", "--format", "json"], cwd=DEPLOY, env=env))
+        cloud = render("compose.yml", "compose.v7.yml")
+        self.assertEqual(cloud["name"], "constella-mainnet-v7")
+        self.assertEqual(cloud["services"]["node"]["environment"]["CONSTELLA_MINE"], "0")
+        self.assertFalse(cloud["services"]["postgres"].get("ports"))
+        self.assertTrue(cloud["networks"]["mainnet-database"]["internal"])
+        self.assertNotIn("mainnet_v5", json.dumps(cloud))
+        self.assertTrue(all(item["name"].startswith("constella-mainnet-v7-") for item in cloud["volumes"].values()))
+        miner = render("compose.miner-v7.yml")
+        self.assertEqual(miner["name"], "constella-mainnet-v7-miner")
+        self.assertTrue(all(item["name"].startswith("constella-mainnet-v7-miner-") for item in miner["volumes"].values()))
+        mini = render("compose.relay.yml", settings="relay-mini.env.example")
+        self.assertEqual(mini["name"], "constella-mainnet-v7-relay")
+        relay = mini["services"]["relay"]
+        self.assertEqual(relay["environment"]["CONSTELLA_PEERS"], "explorer.catasterism.xyz:7045")
+        self.assertEqual(relay["ports"][0]["host_ip"], "127.0.0.1")
+        self.assertEqual(relay["environment"]["CONSTELLA_MINE"], "0")
+
+    def test_second_relay_is_standalone_and_held_on_loopback(self):
+        env = dict(PATH=os.environ["PATH"], MAINNET_RELAY_IMAGE="sha256:" + "a"*64,
+                   MAINNET_RELAY_PEERS="qa.invalid:7045")
+        cmd = ["docker", "compose", "--env-file", "/dev/null", "-f", "compose.relay.yml",
+               "config", "--format", "json"]
+        config = json.loads(subprocess.check_output(cmd, cwd=DEPLOY, env=env))
+        self.assertEqual(set(config["services"]), {"relay"})
+        relay = config["services"]["relay"]
+        self.assertEqual(relay["restart"], "no")
+        self.assertEqual(relay["pull_policy"], "never")
+        self.assertEqual(relay["ports"][0]["host_ip"], "127.0.0.1")
+        self.assertEqual(relay["environment"]["CONSTELLA_MINE"], "0")
+        self.assertEqual(relay["environment"]["CONSTELLA_DUTY"], "0")
+        self.assertEqual(relay["environment"]["CONSTELLA_ADVERTISE"], "")
+        self.assertFalse(any("TEMP" in k or "ADDR" in k for k in relay["environment"]))
+        self.assertEqual([m["target"] for m in relay["volumes"]], ["/data"])
+        self.assertEqual(int(relay["mem_limit"]), 512 * 2**20)
+        self.assertEqual(float(relay["cpus"]), .5)
+        del env["MAINNET_RELAY_PEERS"]
+        self.assertNotEqual(subprocess.run(cmd, cwd=DEPLOY, env=env, capture_output=True).returncode, 0)
+
     def test_merged_projects_stay_private_and_bounded(self):
         env = dict(PATH=os.environ["PATH"], MAINNET_NODE_IMAGE="node:fake", MAINNET_PEERS="127.0.0.1:1",
                    MAINNET_DB_PASSWORD="fake", MAINNET_EXPLORER_IMAGE="explorer:fake",

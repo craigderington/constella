@@ -49,6 +49,9 @@ func main() {
 			version, proto.ShareVersion, proto.NetworkName(), proto.ChainIDHex(), revision)
 		return
 	}
+	if proto.ShareVersion == 7 {
+		log.Fatal("mainnet-v7 review build permits --version only")
+	}
 	if *checkUI != "" {
 		if _, err := web.NewUI(*checkUI); err != nil {
 			log.Fatalf("UI validation: %v", err)

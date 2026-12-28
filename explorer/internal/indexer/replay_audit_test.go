@@ -67,7 +67,7 @@ func TestScienceClaimCounterPublication(t *testing.T) {
 	x := New(nil, nil)
 	x.ledger = &consensus.Ledger{SciClaims: ^consensus.ScienceClaimCount(0)}
 	want := "4294967295"
-	if proto.ShareVersion == 6 {
+	if proto.HasParentState {
 		want = "18446744073709551615"
 	}
 	if got := x.ledgerMeta(x.chain.Genesis, x.ledger)["sci_claims"]; got != want {

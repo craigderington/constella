@@ -10,9 +10,32 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('node_kit', ROOT / 'tools/node-kit.py')
 kit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kit)
+spec = importlib.util.spec_from_file_location('packager', ROOT / 'tools/package-node-kit.py')
+packager = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packager)
 
 
 class NodeKit(unittest.TestCase):
+    def test_mainnet_operator_files_are_explicit_and_public_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packager.copy_operator_files(root)
+            deploy = root / 'deploy/mainnet'
+            (deploy / 'mainnet.env').write_text('fake private settings')
+            (deploy / 'backup.json').write_text('fake private report')
+            with patch.object(packager, 'ROOT', root):
+                out = root / 'copy'
+                packager.copy_operator_files(out)
+                names = {str(p.relative_to(out)) for p in out.rglob('*') if p.is_file()}
+                self.assertEqual(names, set(packager.operator_files()))
+                self.assertFalse({'deploy/mainnet/mainnet.env', 'deploy/mainnet/backup.json'} & names)
+                self.assertTrue({'docs/mainnet-cutover-2027-01-01.md', 'deploy/mainnet/compose.relay.yml',
+                                 'deploy/mainnet/stats_check.py', 'docs/mainnet-fleet-readiness.md'} <= names)
+                (deploy / 'web_check.py').unlink()
+                (deploy / 'web_check.py').symlink_to('mainnet.env')
+                with self.assertRaisesRegex(ValueError, 'unsafe'):
+                    packager.copy_operator_files(root / 'bad')
+
     def test_retired_mainnet_identity_is_not_a_current_kit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -48,6 +71,8 @@ class NodeKit(unittest.TestCase):
             args = Namespace(state=Path(directory) / 'state', lab=False, peer='example.org:7045', port=None)
             with self.assertRaises(ValueError):
                 kit.initialize(args, {'network': {'network': 'mainnet-v5', 'mainnet_approved': False}})
+            with self.assertRaisesRegex(ValueError, 'isolated lab'):
+                kit.initialize(args, {'network': {'network': 'mainnet-v5', 'mainnet_approved': True}})
             docker.assert_not_called()
             self.assertFalse(args.state.exists())
 

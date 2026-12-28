@@ -319,7 +319,7 @@ func (c *Chain) accept(m *proto.Msg, id proto.Hash, par *Node, now int64) (*Node
 		Work: w, TLen: tl, P: p.String(), SciBase: base}
 	isTip := n.Work > c.Tip.Work || (n.Work == c.Tip.Work && bytes.Compare(id[:], c.Tip.ID[:]) < 0)
 	var publish func()
-	if proto.ShareVersion == 6 {
+	if proto.HasParentState {
 		publish, err = c.planV6(n, isTip)
 		if err != nil {
 			return nil, err
@@ -344,13 +344,21 @@ func (c *Chain) accept(m *proto.Msg, id proto.Hash, par *Node, now int64) (*Node
 // Add returns newly connected nodes (the share plus any orphans it unblocked),
 // or the missing parent id if it could not be connected yet.
 func (c *Chain) Add(m *proto.Msg) (added []*Node, missing *proto.Hash, err error) {
-	return c.AddAt(m, time.Now().Unix())
+	return c.AddLiveAt(m, time.Now().Unix())
+}
+
+// AddLiveAt prevents a missing live clock from selecting replay semantics.
+func (c *Chain) AddLiveAt(m *proto.Msg, now int64) ([]*Node, *proto.Hash, error) {
+	if proto.HasParentState && now < proto.GenesisTime {
+		return nil, nil, ErrInvalid
+	}
+	return c.AddAt(m, now)
 }
 
 // AddAt is used during persistence replay with now=0, matching the node's
 // startup path, which validates historical records without a wall-clock bound.
 func (c *Chain) AddAt(m *proto.Msg, now int64) (added []*Node, missing *proto.Hash, err error) {
-	if proto.ShareVersion == 6 {
+	if proto.HasParentState {
 		m, err = prepareV6(m, now)
 		if err != nil {
 			return nil, nil, err

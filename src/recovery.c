@@ -15,7 +15,7 @@
 #if CONSTELLA_STATE_LEDGER
 #include "cold_store.h"
 #include "share.h"
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
 #include "chain.h"
 #endif
 static int archive_unavailable;
@@ -55,7 +55,7 @@ void recovery_abort(void) {
 }
 
 void recovery_close(void) {
-#if CONSTELLA_STATE_LEDGER && SHARE_VERSION == 6
+#if CONSTELLA_STATE_LEDGER && PARENT_STATE_PROFILE
     chain_close_validation_cursor();
 #endif
     recovery_abort();

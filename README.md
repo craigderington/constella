@@ -7,7 +7,7 @@ mainnet is not launched or approved, and Constella has not been independently
 audited. Paid external review is no longer a launch prerequisite.
 
 Start with the [new node operator guide](docs/node-operator.md),
-[whitepaper draft](docs/whitepaper.md), [launch status](docs/pre-mainnet-status.md)
+[whitepaper draft](docs/whitepaper.md), [launch status](docs/mainnet-cutover-2027-01-01.md)
 and [mainnet requirements](docs/mainnet-readiness.md).
 The immutable November 2 recovery-testnet packet remains the deployed baseline.
 New self-contained node kits are prepared locally; authenticated publication is
@@ -182,7 +182,8 @@ signed remote aggregation remains planned.
 
 ## Testnet and mainnet
 
-The November 28 mainnet window passed; no revised launch time is set.
+The January 1, 2027 00:00 UTC target is on hold. The December 30 UTC
+[v7 decision review](docs/mainnet-v7-review.md) precedes any retirement.
 Craig's December 8 direction keeps recovery testnet running through one million
 canonical shares and beyond until he approves cutover. Storage qualification
 and the proposed Observatory proceed locally; no testnet retirement is scheduled.

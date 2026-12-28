@@ -22,6 +22,7 @@ fn success(args: &[&str]) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+#[cfg(not(feature = "mainnet-v7"))]
 #[test]
 fn rust_and_embedded_core_agree_on_development_profile() {
     let rust = success(&["--profile"]);
@@ -42,12 +43,43 @@ fn rust_and_embedded_core_agree_on_development_profile() {
     }
 }
 
+#[cfg(feature = "mainnet-v7")]
+#[test]
+fn review_profile_is_separate() {
+    for p in [
+        success(&["--profile"]),
+        success(&["--wallet-core", "profile"]),
+    ] {
+        assert_eq!(p["network"], "mainnet-v7");
+        assert_eq!(p["chain_id"], "9f2becd0017a600e");
+        assert_eq!(
+            p["genesis_id"],
+            "49779ddff252a324863f0e86833ce54338eff8dfb8c727d75db5e914df9a8787"
+        );
+        assert_eq!(p["protocol_version"], 7);
+        assert_eq!(p["genesis_time"], 1798761600);
+        assert_eq!(p["marker"], 9);
+        assert_eq!(p["share_size"], 156);
+        assert_eq!(p["wire_magic"], "4d375443");
+        assert_eq!(p["offline_only"], true);
+    }
+}
+
 #[test]
 fn fixed_signing_vector_and_strict_verification() {
     let expected: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/statev6-fixture.json")).unwrap();
     let fixture = success(&["--wallet-core", "fixture"]);
-    assert_eq!(fixture, expected);
+    if cfg!(feature = "mainnet-v7") {
+        assert!(
+            !invoke(&["--wallet-core", "verify", expected["raw"].as_str().unwrap()])
+                .status
+                .success()
+        );
+        assert_eq!(fixture["chain_id"], "9f2becd0017a600e");
+    } else {
+        assert_eq!(fixture, expected);
+    }
     let raw = fixture["raw"].as_str().unwrap();
     assert_eq!(raw.len(), 304);
     assert_eq!(success(&["--wallet-core", "verify", raw]), fixture);

@@ -29,13 +29,21 @@ enum { CH_TIP, CH_ACCEPT, CH_DUP, CH_ORPHAN, CH_INVALID, CH_ERROR };
 typedef void (*accept_fn)(int idx, int is_tip);
 
 int            chain_init(const char *datadir, accept_fn cb);
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
 int chain_parent_checkpoint(int parent, uint8_t out[32]);
 #if CONSTELLA_RECOVERY && CONSTELLA_STATE_LEDGER
 void chain_close_validation_cursor(void);
 #endif
 #endif
 int            chain_submit(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t now);
+/* Only local history replay may use a zero clock to skip arrival checks.
+ * Keep legacy profiles unchanged. Both peer and worker ingress use this path. */
+static inline int chain_submit_live(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t now) {
+#if PARENT_STATE_PROFILE
+    if (now < (int64_t)GENESIS_TIME) return CH_INVALID;
+#endif
+    return chain_submit(msg, len, missing, now);
+}
 /* Return encoded length, or 0 without writing on invalid input/short capacity. */
 size_t         chain_msg(int idx, uint8_t *out, size_t cap);
 size_t         share_msg(uint8_t *out, size_t cap, const share_t *s, const tx_t *txs, int ntx,

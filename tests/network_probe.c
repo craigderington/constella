@@ -72,7 +72,12 @@ static int mine(void) {
     return fwrite(raw, 1, n, stdout) != n;
 }
 
-static int fork_fixture(void) {
+static int fork_fixture(const char *dir) {
+#if PARENT_STATE_PROFILE
+    if (CONSTELLA_NETWORK != 8 || !dir || chain_init(dir, NULL)) return 1;
+#else
+    (void)dir;
+#endif
     if (sieve_init()) return 1;
     share_t g = {0};
     g.version = SHARE_VERSION; g.bits = GENESIS_BITS; g.time = GENESIS_TIME; g.rsv = NETWORK_MARKER;
@@ -81,8 +86,15 @@ static int fork_fixture(void) {
         share_t s = g; s.height = i == 29 ? 1 : i;
         s.time += s.height * SHARE_SPACING; s.miner[0] = i == 29 ? 2 : 1;
         memcpy(s.prev, i == 29 ? genesis : previous, 32);
+#if PARENT_STATE_PROFILE
+        if (chain_parent_checkpoint(i == 29 ? 0 : chain_tip(), s.parent_state)) return 1;
+#endif
         if (mine_header(&s)) return 1;
         uint8_t raw[SHARE_MSG_MAX]; size_t n = share_msg(raw, sizeof raw, &s, NULL, 0, NULL, 0);
+#if PARENT_STATE_PROFILE
+        uint8_t missing[32];
+        if (chain_submit_live(raw, n, missing, s.time) != (i == 29 ? CH_ACCEPT : CH_TIP)) return 1;
+#endif
         uint8_t length[2] = {(uint8_t)n, (uint8_t)(n >> 8)};
         if (fwrite(length, 1, 2, stdout) != 2 || fwrite(raw, 1, n, stdout) != n) return 1;
         share_id(previous, &s);
@@ -196,13 +208,18 @@ static int key_policy(void) {
 }
 
 int main(int argc, char **argv) {
+#if CONSTELLA_NETWORK == 7
+    /* Never produce a pre-launch proof under the review identity. */
+    if (argc != 2 || strcmp(argv[1], "info")) return 1;
+#endif
     if (argc > 1 && !strcmp(argv[1], "--resolve-seed")) return resolve_main(argc, argv);
     if (argc == 4 && !strcmp(argv[1], "sync-fixture")) return sync_fixture(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "flood")) return flood(argv[2], argv[3]);
     if (argc == 2 && !strcmp(argv[1], "key-policy")) return key_policy();
     if (argc == 2 && !strcmp(argv[1], "info")) return info();
     if (argc == 2 && !strcmp(argv[1], "mine")) return mine();
-    if (argc == 2 && !strcmp(argv[1], "fork-fixture")) return fork_fixture();
+    if (argc == 2 && !strcmp(argv[1], "fork-fixture")) return fork_fixture(NULL);
+    if (argc == 3 && CONSTELLA_NETWORK == 8 && !strcmp(argv[1], "fork-fixture")) return fork_fixture(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "node")) return node_run();
     if (argc == 2 && !strcmp(argv[1], "clock")) return clock_model();
     if (argc == 2 && !strcmp(argv[1], "tx")) {

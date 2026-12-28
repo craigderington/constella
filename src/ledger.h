@@ -26,7 +26,7 @@ struct ledger_disk;
 
 /* Count every appearance in a paid window, including repeats at later
  * blocks. Keep the original overflow boundary on profiles through v5. */
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
 typedef uint64_t ledger_claims_t;
 #define LEDGER_CLAIMS_MAX UINT64_MAX
 #define LEDGER_CLAIMS_PRI PRIu64
@@ -101,7 +101,7 @@ void    ledger_free(ledger_t *L);
 /* Attach only to an empty ledger and a separate experimental state directory.
  * The validated chain must already be open. No existing recovery DB migration. */
 int ledger_disk_open(ledger_t *L, const char *directory, size_t map_bytes);
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
 /* Private validation cursor only. Moves through validated history and may
  * end on a side branch. The public ledger must remain separate. */
 int ledger_disk_parent(ledger_t *cursor, int parent, uint8_t out[32]);

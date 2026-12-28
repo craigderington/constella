@@ -27,7 +27,7 @@ func TestScienceClaimCounterBoundaries(t *testing.T) {
 		t.Fatalf("fixture missed full payable window of %d claims", batch)
 	}
 	maximum := uint64(math.MaxUint32)
-	if proto.ShareVersion == 6 {
+	if proto.HasParentState {
 		maximum = math.MaxUint64
 	}
 	if uint64(^ScienceClaimCount(0)) != maximum {

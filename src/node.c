@@ -346,7 +346,16 @@ static void update_job(void) {
     s.rsv = NETWORK_MARKER;
     s.height = t->height + 1;
     memcpy(s.prev, t->id, 32);
-    s.time = next_share_time(t->s.time, now_sec());
+    int64_t now = now_sec();
+#if PARENT_STATE_PROFILE
+    if (now < (int64_t)GENESIS_TIME) return;
+    if (chain_parent_checkpoint(tip, s.parent_state)) {
+        log_msg("fatal: cannot commit the parent state");
+        failed = 1; running = 0;
+        return;
+    }
+#endif
+    s.time = next_share_time(t->s.time, now);
     memcpy(s.miner, payout, 32);
     s.bits = (uint16_t)chain_next_bits(tip);
     if (share_root(s.tx_root, txs, ntx, scipool, nsci) ||
@@ -535,7 +544,7 @@ static void service_chain(void) {
 static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> 8 * i); }
 
 static int submit_share(const uint8_t *p, size_t len, uint8_t miss[32]) {
-    int r = chain_submit(p, len, miss, now_sec());
+    int r = chain_submit_live(p, len, miss, now_sec());
     if (r == CH_ERROR) {
         log_msg("fatal: local resource failure while accepting share");
         failed = 1;

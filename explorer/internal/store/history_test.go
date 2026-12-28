@@ -35,6 +35,12 @@ func historyFixture(t *testing.T) [][]byte {
 	if proto.ShareVersion == 6 {
 		name = "sync-fork.state-v6"
 	}
+	if proto.NetworkHeader == "network_mainnet_v7.h" {
+		t.Skip("no prelaunch proofs for the January identity, run this test with -tags protocolv7,fixturev7")
+	}
+	if proto.NetworkHeader == "network_fixture_v7.h" {
+		name = "sync-fork.fixture-v7"
+	}
 	raw, err := os.ReadFile("../../../tests/fixtures/" + name)
 	if err != nil {
 		t.Fatal(err)

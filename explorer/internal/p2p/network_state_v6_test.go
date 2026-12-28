@@ -1,4 +1,4 @@
-//go:build statev6
+//go:build statev6 || protocolv7
 
 package p2p
 
@@ -13,7 +13,7 @@ import (
 
 // tests/network_probe.c info, compiled with CONSTELLA_NETWORK=6 and the
 // state_tree and state_commitment sources. Only public fixture inputs are used.
-func TestStateV6NetworkBoundary(t *testing.T) {
+func TestParentStateNetworkBoundary(t *testing.T) {
 	active := networkVector(t)
 	genesis := proto.Genesis()
 	id := genesis.ID()
@@ -31,7 +31,17 @@ func TestStateV6NetworkBoundary(t *testing.T) {
 	if err := json.Unmarshal(raw, &foreign); err != nil {
 		t.Fatal(err)
 	}
-	if len(foreign) == 0 {
+	for _, file := range []string{"network-state-v6.json", "network-v7.json"} {
+		b, err := os.ReadFile("../../../tests/fixtures/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &foreign); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(foreign, proto.NetworkHeader)
+	if len(foreign) != 8 {
 		t.Fatal("missing historical network vectors")
 	}
 	for name, v := range foreign {

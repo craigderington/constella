@@ -66,6 +66,20 @@ class Gates(unittest.TestCase):
         args[1]['accounts']['aa'*32]['amount'] = '1'
         self.assertFalse(miner.checkpoint_ok(*args, genesis=True))
 
+    def test_bootstrap_only_on_selected_host_with_commissioned_payout(self):
+        payout = 'ab' * 32
+        policy = dict(first_miner='TON618', first_miner_public_relay=False, first_miner_payout=payout)
+        miner.check_first_miner(policy, 'ton618.home', payout)
+        for name in ('wolf359', 'ton618-backup', 'relay', ''):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                miner.check_first_miner(policy, name, payout)
+        for edit in (dict(first_miner='Wolf359'), dict(first_miner_public_relay=True),
+                     dict(first_miner_payout='ef' * 32), dict(first_miner_payout=None)):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                miner.check_first_miner(policy | edit, 'TON618', payout)
+        with self.assertRaises(ValueError):
+            miner.check_first_miner({}, 'TON618', payout)
+
     def test_genesis_time_boundary_and_fail_closed(self):
         start = dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)
         for delta in (-1, 0, 1):
@@ -94,15 +108,34 @@ class Gates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / 'synthetic.json'
             for hold, start, message in [('queued', 4102444800, 'launch hold'),
-                                         ('', 1795996800, 'wrong genesis time for January target'),
-                                         ('', 1798761600, 'requalify after any identity change'),
-                                         ('', 4102444800, 'genesis time'), ('', 1, 'wrong genesis')]:
+                                         (None, 1798761600, 'launch hold'), ('', 1798761600, 'launch hold'),
+                                         (False, 1795996800, 'wrong genesis time for January target'),
+                                         (False, 1798761600, 'requalify after any identity change'),
+                                         (False, 4102444800, 'genesis time'), (False, 1, 'wrong genesis')]:
                 manifest.write_text(json.dumps(dict(network, launch_hold=hold, genesis_time=start)))
                 result = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',
                     '--env-file','/nonexistent/never-read.env', '--manifest',str(manifest),
                     '--expected-image','sha256:'+'a'*64], capture_output=True,text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
+
+    def test_v7_identity_and_unqualified_pin(self):
+        network = json.loads((ROOT / 'release/mainnet-v7.json').read_text())
+        miner.check_release_identity(network)
+        for k, v in [('genesis_time', 1798761600.0), ('minimum_live_arrival_time', 0),
+                     ('minimum_share_time', 1798761599), ('chain_id', 'fc1d8c0f5e9350d7'),
+                     ('genesis_id', 'ab'*32), ('activation', 'clock_only')]:
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                miner.check_release_identity(network | {k: v})
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / 'manufactured.json'
+            manifest.write_text(json.dumps(network | dict(network_frozen=True, mainnet_approved=True,
+                                                          launch_hold=False, status='approved')))
+            run = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',
+                '--env-file', '/nonexistent', '--manifest', str(manifest),
+                '--expected-image', 'sha256:'+'a'*64], capture_output=True, text=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn('no independently qualified packet pin', run.stderr)
 
     def test_current_candidate_refuses_release_before_docker(self):
         result = subprocess.run(['python3', str(ROOT / 'tools/mainnet-miner.py'), 'release',
@@ -146,6 +179,7 @@ class LinuxCommissioning(unittest.TestCase):
                            'Env': [k + '=' + v for k, v in spec['environment'].items()]},
                 'State': {'Running': True, 'OOMKilled': False}, 'Image': spec['image'],
                 'HostConfig': {'NetworkMode': spec.get('network_mode'), 'RestartPolicy': {'Name': spec['restart']},
+                               'MemorySwap': int(spec['memswap_limit']),
                                'Memory': int(spec['mem_limit']), 'NanoCpus': int(float(spec['cpus']) * 1e9),
                                'ReadonlyRootfs': spec['read_only']},
                 'Mounts': [{'Destination': v['target'], 'Type': v['type'], 'RW': not v.get('read_only'),
@@ -166,6 +200,8 @@ class LinuxCommissioning(unittest.TestCase):
             lambda n, h: n['Config']['Env'].append('CONSTELLA_DUTY=100'),
             lambda n, h: n['HostConfig']['RestartPolicy'].update(Name='always'),
             lambda n, h: n['HostConfig'].update(Memory=0),
+            lambda n, h: n['HostConfig'].update(MemorySwap=-1),
+            lambda n, h: n['Config']['Env'].append('CONSTELLA_ADVERTISE=public.invalid:7045'),
             lambda n, h: n['Config']['Labels'].update({'org.constella.chain': '743c9132822e62ea'}),
             lambda n, h: n['Config']['Labels'].update({'org.constella.release-approved': 'false'}),
             lambda n, h: n['Config']['Labels'].update({'org.constella.profile': 'mainnet-v5-candidate'}),

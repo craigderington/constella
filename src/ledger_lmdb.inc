@@ -5,7 +5,7 @@
 /* LED1 and UND1 use the original big-endian 32-bit field. The development
  * profile uses a distinct tag and the same little-endian u64 as sci_paid.
  * Both versions place the root immediately after the claim count. */
-#if CONSTELLA_NETWORK == 6
+#if PARENT_STATE_PROFILE
 #define REC_LEDGER_MAGIC "LED2"
 #define REC_UNDO_MAGIC "UND2"
 #define put_claims recovery_put64

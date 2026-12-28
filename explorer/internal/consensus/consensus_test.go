@@ -122,7 +122,7 @@ func TestOrphanPayloadMustMatchHeaderCommitment(t *testing.T) {
 		s.Prev[i] = 0xa5
 	}
 
-	if proto.ShareVersion == 6 {
+	if proto.HasParentState {
 		header := s.Bytes()
 		header[116] = 1 // opaque nonzero parent state until the parent arrives
 		s = proto.ParseShare(header)

@@ -38,7 +38,7 @@ void chain_set_interrupt(int (*callback)(void)) { interrupted = callback; }
 int chain_interrupted(void) { return interrupted && interrupted(); }
 
 #if CONSTELLA_RECOVERY
-#if SHARE_VERSION == 6 && CONSTELLA_STATE_LEDGER
+#if PARENT_STATE_PROFILE && CONSTELLA_STATE_LEDGER
 #include "ledger.h"
 /* Private derived state, distinct from the ledger at the winning tip.
  * A rejected child can move this cursor only to an already validated parent. */
@@ -46,8 +46,8 @@ static ledger_t validation_cursor;
 void chain_close_validation_cursor(void) { ledger_free(&validation_cursor); }
 
 static int open_validation_cursor(int parent) {
-    if (mkdirat(parent, "validation-v6", 0700) && errno != EEXIST) return -1;
-    int fd = openat(parent, "validation-v6", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (mkdirat(parent, VALIDATION_DIR, 0700) && errno != EEXIST) return -1;
+    int fd = openat(parent, VALIDATION_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
     int bad = fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 0077);
@@ -231,7 +231,7 @@ static int payload_root_check(const share_t *s, const tx_t *txs, int ntx,
     return memcmp(root, s->tx_root, 32) ? -1 : 0;
 }
 
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
 #include "parent_state.inc"
 #endif
 
@@ -266,7 +266,7 @@ static int accept(const share_t *s, const tx_t *txs, int ntx, const sci_t *sci, 
         if (sci_check_list(&sbase, sci, nsci)) return CH_INVALID;
     }
 
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
     uint8_t expected[32];
 #if CONSTELLA_RECOVERY && CONSTELLA_STATE_LEDGER
     if (ledger_disk_parent(&validation_cursor, par, expected)) return CH_ERROR;
@@ -312,7 +312,7 @@ static int submit_one(const uint8_t *msg, size_t len, uint8_t missing[32], int64
     if (s.version != SHARE_VERSION || (SHARE_VERSION >= 4 && s.rsv != NETWORK_MARKER)) return CH_INVALID;
     if (s.time > (uint64_t)INT64_MAX ||
         (now > 0 && s.time > (uint64_t)now && s.time - (uint64_t)now > MAX_FUTURE)) return CH_INVALID;
-#if SHARE_VERSION == 6
+#if PARENT_STATE_PROFILE
     /* Zero wall clock is reserved for local historical replay. */
     if (!s.height || s.time < GENESIS_TIME || (now && now < (int64_t)GENESIS_TIME) ||
         !memcmp(s.parent_state, (uint8_t[32]){0}, 32)) return CH_INVALID;
@@ -443,7 +443,7 @@ int chain_init(const char *dir, accept_fn cb) {
     if (db || (mkdir(dir, 0700) && errno != EEXIST)) return -1;
     int directory = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (directory < 0) return -1;
-    const char *files[] = {"shares.v3", "shares.testnet-v4", "shares.mainnet-v4", "shares.testnet-v5", "shares.mainnet-v5", "shares.testnet-recovery-1", "shares.state-v6-dev"};
+    const char *files[] = {"shares.v3", "shares.testnet-v4", "shares.mainnet-v4", "shares.testnet-v5", "shares.mainnet-v5", "shares.testnet-recovery-1", "shares.state-v6-dev", "shares.mainnet-v7", "shares.fixture-v7"};
     for (unsigned i = 0; i < sizeof files / sizeof *files; i++) {
         if (!strcmp(files[i], CHAIN_FILE)) continue;
         struct stat foreign;
