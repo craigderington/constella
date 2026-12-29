@@ -28,7 +28,7 @@ func newSnapshotSchema(t *testing.T, s *Store, label string, create bool) (strin
 	t.Cleanup(func() {
 		_, _ = s.DB.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+pq.QuoteIdentifier(name)+` CASCADE`)
 	})
-	return name, os.Getenv("EXPLORER_TEST_DB") + " search_path=" + name
+	return name, testSchemaDSN(t, os.Getenv("EXPLORER_TEST_DB"), name)
 }
 func snapshotSource(t *testing.T) (*Store, *AuthenticatedLedger) {
 	t.Helper()

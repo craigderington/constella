@@ -4,6 +4,8 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  EXPLORER_GO_VERSION: '1.27.5'
 jobs:
   native:
     strategy:
@@ -35,7 +37,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: explorer/go.mod
+          go-version: ${{ env.EXPLORER_GO_VERSION }}
           cache: false
       - name: Install native tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools clang binutils
@@ -151,13 +153,16 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: '1.27.3'
+          go-version: ${{ env.EXPLORER_GO_VERSION }}
           cache: false
       - name: Locked Rust/module advisory inventory
         run: python3 tools/dependency-audit.py --out release/local/dependencies.json --fail-on-rust-advisories
       - name: Reachable Go vulnerability scan
         run: |
           GOBIN="$RUNNER_TEMP/security" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          "$RUNNER_TEMP/security/govulncheck" -C explorer -tags=protocolv5 ./...
+          for tags in protocolv5 protocolv5,recoverytestnet protocolv5,mainnet protocolv7; do
+            echo "Scanning Explorer with tags $tags"
+            "$RUNNER_TEMP/security/govulncheck" -C explorer -tags="$tags" ./...
+          done
       - name: Redacted reachable-history secret scan
         run: python3 tools/secret-audit.py --out release/local/gitleaks.json

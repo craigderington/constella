@@ -1,8 +1,9 @@
-/* Development-only fork and interruption tests. The first fixture goes
- * through real admission. The deep accounting fixture bypasses proof checks. */
+/* Offline fork and interruption tests. Only v6 has a real admission fixture.
+ * Both profiles use synthetic accounting records for the deep fork. */
 #include <assert.h>
 #include "../src/chain.c"
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #ifdef NDEBUG
@@ -10,18 +11,37 @@
 #endif
 
 static unsigned comparisons;
+#if CONSTELLA_NETWORK == 7
+static double switch_ms;
+#endif
 static void compare(int parent) {
     uint8_t expected[32], actual[32];
     int before = chain_tip();
     assert(!chain_parent_checkpoint(parent, expected));
+#if CONSTELLA_NETWORK == 7
+    struct timespec start, end;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+#endif
     assert(!ledger_disk_parent(&validation_cursor, parent, actual));
+#if CONSTELLA_NETWORK == 7
+    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
+    switch_ms = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1e6;
+#endif
     assert(ledger_tip(&validation_cursor) == parent && chain_tip() == before);
     assert(!memcmp(actual, expected, 32));
     /* Independent Go replay of both synthetic branch tips. */
     if (parent == 1025 || parent == 1794) {
+#if CONSTELLA_NETWORK == 7
+        const char *pin = parent == 1025 ?
+            "a22811145c44ec7f690eee5b8bc95e698dfe363f90a1f8b441b3252d5e8c91e7" :
+            "54b16eeef2b65331b679cb186de250b22894a29c160afa911e5fe306252fdf4e";
+#elif CONSTELLA_NETWORK == 6
         const char *pin = parent == 1025 ?
             "3057011eeb3962d8d982552ca9599f588b212896a17c65a9c0ed424a2384d051" :
             "7229a016358b8a5d6dc50ead1739a5e0e1b02b410eb9d0d4d3ea29715ee5dd8f";
+#else
+#error "unqualified cursor fixture profile"
+#endif
         uint8_t go[32];
         assert(!hex_dec(go, sizeof go, pin) && !memcmp(go, actual, 32));
     }
@@ -36,7 +56,7 @@ static int synthetic(int parent, int branch, int best) {
     sci_t claims[2] = {{2u * index, SCI_G_MIN}, {2u * index + 1, SCI_G_MIN + 8}};
     entry_t e = {.height = p.height + 1, .parent = parent, .work = p.work + 1,
                  .tlen = index % 127 ? SHARE_K : BLOCK_K, .nsci = 2, .sci = claims};
-    e.s = (share_t){.version = 6, .height = e.height, .rsv = NETWORK_MARKER,
+    e.s = (share_t){.version = SHARE_VERSION, .height = e.height, .rsv = NETWORK_MARKER,
                     .time = GENESIS_TIME + index, .bits = GENESIS_BITS};
     e.s.miner[0] = (uint8_t)index;
     e.s.miner[1] = (uint8_t)(index >> 8);
@@ -62,6 +82,7 @@ static void reopen(const char *path) {
 }
 
 int main(int argc, char **argv) {
+#if CONSTELLA_NETWORK == 6
     assert(argc == 3);
     assert(!chain_init(argv[1], NULL));
     assert(chain_count() == 30);
@@ -74,7 +95,13 @@ int main(int argc, char **argv) {
     printf("29 proof fixture: restart, all branch checkpoints match full replay\n");
     recovery_close();
 
-    assert(!chain_init(argv[2], NULL));
+    const char *deep = argv[2];
+#else
+    /* Never open an existing directory with synthetic mainnet records. */
+    assert(argc == 2 && !mkdir(argv[1], 0700));
+    const char *deep = argv[1];
+#endif
+    assert(!chain_init(deep, NULL) && chain_count() == 1);
     for (int i = 1; i <= 1025; ++i) {
         assert(synthetic(chain_tip(), 1, 1) == i);
         if (i == 1 || i % 256 <= 1 || i % 256 == 255) compare(i);
@@ -84,7 +111,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 640; i++) side = synthetic(side, 2, 0);
     assert(chain_tip() == original);
     compare(side);
-    reopen(argv[2]);
+    reopen(deep);
     assert(ledger_tip(&validation_cursor) == side && chain_tip() == original);
     compare(side);
     compare(original);
@@ -98,7 +125,7 @@ int main(int argc, char **argv) {
     assert(interrupted_at == 801 && ledger_tip(&validation_cursor) == -1);
     assert(chain_tip() == original);
     chain_set_interrupt(NULL);
-    reopen(argv[2]);
+    reopen(deep);
     int prefix = ledger_tip(&validation_cursor);
     assert(prefix == interrupted_at && chain_tip() == original);
     compare(prefix);
@@ -108,9 +135,22 @@ int main(int argc, char **argv) {
     assert(chain_tip() == side && chain_at_height(258) == original + 1);
     compare(original);
     compare(side);
-    reopen(argv[2]);
+    reopen(deep);
     compare(side);
     assert(chain_tip() == side && chain_count() == 1795);
+#if CONSTELLA_NETWORK == 7
+    /* Alternate the validation cursor. The canonical chain must never move. */
+    for (int i = 0; i < 8; ++i) {
+        int parent = i % 2 ? side : original;
+        compare(parent);
+        printf("v7 cursor switch=%d parent=%d elapsed_ms=%.3f\n", i + 1, parent, switch_ms);
+        if (i == 2 || i == 7) {
+            reopen(deep);
+            assert(ledger_tip(&validation_cursor) == parent && chain_tip() == side);
+            compare(parent);
+        }
+    }
+#endif
     recovery_close();
     struct rusage usage;
     assert(!getrusage(RUSAGE_SELF, &usage));

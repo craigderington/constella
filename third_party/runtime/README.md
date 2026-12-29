@@ -8,7 +8,7 @@ artifacts. Node and Explorer images include the applicable subset.
   the build workstation's musl package. Upstream: https://musl.libc.org/.
 - `gcc/RUNTIME.LIBRARY.EXCEPTION`: GCC Runtime Library Exception 3.1, retained
   from the build workstation's GCC package; covers eligible compiled runtime use.
-- `go/LICENSE`: Go 1.27.3 runtime license from that installed compiler release.
+- `go/LICENSE`: Go 1.27.5 runtime license, verified against the pinned Go builder.
 - `rust-1.98.1/COPYRIGHT-library.html`: complete Rust 1.98.1 standard-library
   copyright and third-party license report from the qualified official toolchain
   distribution's `share/doc/rust/`. This includes notices beyond Cargo.lock.

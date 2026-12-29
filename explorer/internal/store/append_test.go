@@ -18,6 +18,34 @@ import (
 	"github.com/craigderington/constella/explorer/internal/proto"
 )
 
+// CI supplies a Postgres URL, while the isolated Docker tests use keyword DSNs.
+func testSchemaDSN(t *testing.T, dsn, name string) string {
+	t.Helper()
+	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
+		return dsn + " search_path=" + name
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", name)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func TestSchemaDSN(t *testing.T) {
+	for input, want := range map[string]string{
+		"postgres://localhost/db?sslmode=disable":   "postgres://localhost/db?search_path=isolated&sslmode=disable",
+		"postgresql://localhost/db?search_path=old": "postgresql://localhost/db?search_path=isolated",
+		"host=localhost dbname=db":                  "host=localhost dbname=db search_path=isolated",
+	} {
+		if got := testSchemaDSN(t, input, "isolated"); got != want {
+			t.Errorf("testSchemaDSN(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func memoryTestStore(t *testing.T) *Store {
 	t.Helper()
 	dsn := os.Getenv("EXPLORER_TEST_DB")
@@ -33,19 +61,7 @@ func memoryTestStore(t *testing.T) *Store {
 		admin.Close()
 		t.Fatal(err)
 	}
-	if strings.Contains(dsn, "://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		q := u.Query()
-		q.Set("search_path", name)
-		u.RawQuery = q.Encode()
-		dsn = u.String()
-	} else {
-		dsn += " search_path=" + name
-	}
-	s, err := Open(t.Context(), dsn)
+	s, err := Open(t.Context(), testSchemaDSN(t, dsn, name))
 	t.Cleanup(func() {
 		if s != nil {
 			s.DB.Close()

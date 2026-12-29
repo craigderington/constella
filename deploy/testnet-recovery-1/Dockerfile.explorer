@@ -8,7 +8,7 @@
 # of failing -- silently reporting a build gate that never ran. See
 # CONSTELLA_CI below: even if this path ever breaks again, the test is wired
 # to fail loudly here rather than skip.
-FROM golang:1.27.3-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG VCS_REF=unknown
 ARG VERSION=0.1.0-rc.1
 WORKDIR /repo

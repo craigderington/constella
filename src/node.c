@@ -30,6 +30,7 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "shutdown flag must be signal-safe");
 static atomic_int running = 1;
 static uint8_t payout[32];
 static int cur_src = -1, live, tip_dirty, job_dirty, failed;
+static int history_tip_pending;
 static int mining_enabled = 1;
 static uint64_t found;
 static ledger_t L;
@@ -403,7 +404,10 @@ static void on_accept(int idx, int is_tip) {
         size_t len = chain_msg(idx, msg, sizeof msg);
         if (len) net_broadcast(cur_src, MSG_SHARE, msg, (uint16_t)len);
     }
-    if (!recent) return;
+    if (!recent) {
+        if (is_tip) history_tip_pending = 1;
+        return;
+    }
     char m[9], id[9];
     sh(m, e->s.miner); sh(id, e->id);
     const char *us = memcmp(e->s.miner, payout, 32) ? "" : " (us)";
@@ -833,6 +837,7 @@ int node_run(void) {
     int64_t t_status = now_sec() + 30;
     uint64_t last_scan = 0;
     uint64_t observation_at = 0;
+    uint64_t next_history_hello = 0;
     uint32_t last_blocks = L.blocks;
     struct pollfd pf[64];
     while (running) {
@@ -861,6 +866,18 @@ int node_run(void) {
         if (job_dirty) { update_job(); job_dirty = 0; }
         int64_t t = now_sec();
         net_tick();
+        /* A peer can finish a GETCHAIN while we are still catching up.
+         * Historical shares are not gossiped, so announce the committed
+         * tip even if the network goes quiet. Coalesce long syncs and
+         * retain the last announcement across idle poll turns. */
+        if (history_tip_pending && now_ns() >= next_history_hello &&
+            ledger_tip(&L) == chain_tip()) {
+            entry_t header;
+            if (read_header(chain_tip(), &header)) break;
+            net_broadcast(-1, MSG_HELLO, header.id, 32);
+            history_tip_pending = 0;
+            next_history_hello = now_ns() + 2000000000ULL;
+        }
         if (observe_enabled() && now_ns() >= observation_at) {
             observation_at = now_ns() + 2000000000ULL;
             entry_t observed;

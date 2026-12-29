@@ -76,6 +76,12 @@ func TestIsolatedRelay(t *testing.T) {
 		}
 		m := result.Meta
 		last = fmt.Sprintf("code=%d chain=%s tip=%s height=%s peer=%s check=%s coverage=%s/%s", resp.StatusCode, m["chain_id"], m["tip"], m["height"], m["peer"], m["check"], m["check_count"], m["check_total"])
+		// A restart can expose the preceding process's successful check.
+		// Require a new node reply, even when the recovered tip is correct.
+		checked, err := time.Parse(time.RFC3339, m["check_at"])
+		if err != nil || !checked.After(start) {
+			return false
+		}
 		return resp.StatusCode == 200 && m["chain_id"] == proto.ChainIDHex() && m["tip"] == expected && m["height"] == "28" && m["peer"] == "true" && m["check"] == "ok" && m["check_height"] == "28" && m["check_count"] == coverage && m["check_total"] == coverage
 	}
 	for !poll() {

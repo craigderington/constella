@@ -12,12 +12,19 @@ chmod 444 "$work/history"
 image=postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
 for port in 17045 17046; do
     docker --host unix:///var/run/docker.sock run --pull never --rm -i --network none \
-        --user postgres --cap-drop ALL --security-opt no-new-privileges \
-        --cpus 2 --memory 1024m --memory-swap 1024m --pids-limit 140 \
-        --tmpfs /tmp:rw,noexec,size=420m,mode=1777 --workdir /tmp \
+        --user postgres --cap-drop ALL --security-opt no-new-privileges --read-only \
+        --cpus 0.50 --memory 512m --memory-swap 512m --pids-limit 140 \
+        --tmpfs /tmp:rw,noexec,size=240m,mode=1777 --workdir /tmp \
+        --tmpfs /var/lib/postgresql/data:rw,size=8m \
         --mount "type=bind,source=$work,target=/qa,readonly" \
         --entrypoint sh "$image" -es "$port" <<'SH'
 set -eu
+test "$(ls /sys/class/net)" = lo
+test "$(cat /sys/fs/cgroup/memory.max)" = 536870912
+test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
+test "$(cat /sys/fs/cgroup/cpu.max)" = '50000 100000'
+test "$(cat /sys/fs/cgroup/pids.max)" = 140
+export GOMAXPROCS=1
 port=$1
 umask 077
 mkdir -m 700 /tmp/qa
@@ -33,21 +40,51 @@ CONSTELLA_REINDEX=1 CONSTELLA_PORT=$port CONSTELLA_DATA=$PWD/source /qa/node >so
 primary=$!
 sleep 1
 kill -0 "$primary" || { cat source.log; exit 1; }
-for round in blank reopen; do
+for round in blank afterkill reopen; do
     echo "Fixture upstream $port, follower $round"
+    # On the second path let Explorer attach to an empty follower first.
+    # Historical shares are never gossiped. The follower must announce its
+    # new tip even if no recent share arrives to trigger a recovery request.
+    if [ "$port" = 17046 ] && [ "$round" = blank ]; then
+        kill -STOP "$primary"
+    fi
     CONSTELLA_PORT=17047 CONSTELLA_PEERS=127.0.0.1:$port CONSTELLA_DATA=$PWD/fresh /qa/node >"node-$round.log" 2>&1 &
     peer=$!
-    if ! CONSTELLA_FIXTURE_TEST=isolated-pg16 /qa/explorer.test -test.run '^TestIsolatedRelay$' -test.timeout=90s -test.v >"check-$round.log" 2>&1; then
+    CONSTELLA_FIXTURE_TEST=isolated-pg16 /qa/explorer.test -test.run '^TestIsolatedRelay$' -test.timeout=90s -test.v >"check-$round.log" 2>&1 &
+    explorer=$!
+    if [ "$port" = 17046 ] && [ "$round" = blank ]; then
+        tries=0
+        until grep -qF 'p2p: connected to 127.0.0.1:17047' "check-$round.log"; do
+            tries=$((tries + 1))
+            if [ "$tries" -ge 50 ]; then cat "check-$round.log"; exit 1; fi
+            sleep 0.1
+        done
+        sleep 1
+        kill -CONT "$primary"
+        echo 'Released upstream after Explorer connected'
+    fi
+    if ! wait "$explorer"; then
         cat source.log "node-$round.log" "check-$round.log"
         exit 1
     fi
     grep -F 'coverage=1/1 ready=' "check-$round.log"
     grep -q '^--- PASS: TestIsolatedRelay ' "check-$round.log"
     grep -q 'mining and thermal sampler disabled' "node-$round.log"
-    kill -TERM "$peer"
-    wait "$peer"
+    if [ "$round" = blank ]; then
+        # Crash only the disposable follower after a verified checkpoint.
+        test -s fresh/node.key
+        sha256sum fresh/node.key > identity.sha
+        kill -KILL "$peer"
+        status=0
+        wait "$peer" || status=$?
+        test "$status" = 137
+        pg_ctl -w -l "$PWD/database.log" -m fast restart
+    else
+        sha256sum -c identity.sha
+        kill -TERM "$peer"
+        wait "$peer"
+    fi
     test ! -e fresh/wallet.key
-    if [ "$round" = blank ]; then pg_ctl -w -l "$PWD/database.log" -m fast restart; fi
 done
 kill -TERM "$primary"
 wait "$primary"
