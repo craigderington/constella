@@ -17,6 +17,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
+      CONSTELLA_CHAIN_ID: '9f2becd0017a600e'
       CONSTELLA_DATA: /data
       CONSTELLA_PORT: '7045'
       CONSTELLA_MINE: '1'

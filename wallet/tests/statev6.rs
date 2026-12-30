@@ -1,4 +1,4 @@
-#![cfg(feature = "statev6")]
+#![cfg(all(feature = "statev6", not(feature = "service-v7")))]
 
 use serde_json::Value;
 use std::process::{Command, Output};

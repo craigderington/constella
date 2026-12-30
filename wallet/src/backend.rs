@@ -39,6 +39,11 @@ impl Backend {
             p["api"] == 1 && p["network"] == NETWORK && p["chain_id"] == CHAIN,
             "This wallet requires its matching network backend."
         );
+        #[cfg(feature = "service-v7")]
+        ensure!(
+            p["genesis_id"] == crate::model::GENESIS_ID && p["offline_only"] == false,
+            "Expected the service backend for the January v7 genesis."
+        );
         Ok(core)
     }
 }

@@ -41,11 +41,19 @@ int main(int argc, char **argv) {
                BLOCK_K == 5 ? "testnet" : "mainnet", chain);
         return 0;
     }
-#if SHARE_VERSION == 7
+#if SHARE_VERSION == 7 && !CONSTELLA_V7_SERVICE
     fputs("mainnet-v7 review build permits --version only\n", stderr);
     return 1;
 #endif
     if (cmd && !strcmp(cmd, "--resolve-seed")) return resolve_main(argc, argv);
+#if CONSTELLA_V7_SERVICE
+    if (cmd) {
+        fputs("v7 service accepts no CLI operations\n", stderr);
+        return 1;
+    }
+    if (sieve_init()) return 1;
+    return node_run();
+#endif
     if (cmd && !strcmp(cmd, "wallet"))  return cli_wallet(argc, argv);
     if (cmd && !strcmp(cmd, "balance")) return cli_balance(argc, argv);
     if (cmd && !strcmp(cmd, "send"))    return cli_send(argc, argv);

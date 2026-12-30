@@ -2,32 +2,32 @@
 //! Generic Bech32m, HRP cst, byte version 1 followed by 32 public-key bytes.
 //! These are not Bitcoin witness addresses. Testnet UI retains its legacy format.
 use anyhow::Result;
-#[cfg(feature = "mainnet")]
+#[cfg(any(feature = "mainnet", feature = "service-v7"))]
 use anyhow::{Context, ensure};
 
 pub fn display(raw: &str) -> String {
-    #[cfg(feature = "mainnet")]
+    #[cfg(any(feature = "mainnet", feature = "service-v7"))]
     {
         encode(raw).unwrap_or_else(|_| raw.into())
     }
-    #[cfg(not(feature = "mainnet"))]
+    #[cfg(not(any(feature = "mainnet", feature = "service-v7")))]
     {
         raw.into()
     }
 }
 
 pub fn recipient(input: &str) -> Result<String> {
-    #[cfg(feature = "mainnet")]
+    #[cfg(any(feature = "mainnet", feature = "service-v7"))]
     {
         decode(input)
     }
-    #[cfg(not(feature = "mainnet"))]
+    #[cfg(not(any(feature = "mainnet", feature = "service-v7")))]
     {
         crate::model::address(input)
     }
 }
 
-#[cfg(feature = "mainnet")]
+#[cfg(any(feature = "mainnet", feature = "service-v7"))]
 pub fn encode(raw: &str) -> Result<String> {
     let raw = crate::model::address(raw)?;
     let mut bytes = vec![1u8];
@@ -40,7 +40,7 @@ pub fn encode(raw: &str) -> Result<String> {
     )?)
 }
 
-#[cfg(feature = "mainnet")]
+#[cfg(any(feature = "mainnet", feature = "service-v7"))]
 pub fn decode(input: &str) -> Result<String> {
     use bech32::{Bech32m, primitives::decode::CheckedHrpstring};
     ensure!(input.len() <= 90, "Address is too long");
@@ -63,7 +63,7 @@ pub fn decode(input: &str) -> Result<String> {
     Ok(raw)
 }
 
-#[cfg(all(test, feature = "mainnet"))]
+#[cfg(all(test, any(feature = "mainnet", feature = "service-v7")))]
 mod tests {
     use super::*;
     #[test]

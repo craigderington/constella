@@ -417,6 +417,8 @@ review-v7-test:
 	done; \
 	"$$d/check7" "$$d/net8" foreign; "$$d/check8" "$$d/net7" foreign; \
 	python3 -IB tests/check_review_v7.py "$$d"; \
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=7 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o "$$d/cursor" $(filter-out src/chain.c,$(CORE)) $(V6_DISK_SRC) tests/test_state_cursor.c $(LDFLAGS); \
+	"$$d/cursor" "$$d/deep"; \
 	cd explorer; \
 	env -u EXPLORER_TEST_DB REVIEW_V7_ROOT=$$(cat "$$d/root7") go test -mod=vendor -count=1 -tags protocolv7 ./...; \
 	env -u EXPLORER_TEST_DB REVIEW_V7_ROOT=$$(cat "$$d/root8") go test -mod=vendor -count=1 -tags protocolv7,fixturev7 ./...; \
@@ -431,3 +433,35 @@ review-relay-fixture:
 	@test -n "$(RELAY_QA)" && test -d "$(RELAY_QA)"
 	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=8 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -Isrc -o "$(RELAY_QA)/node" $(CORE) $(V6_DISK_SRC) src/node.c tests/review_relay.c $(LDFLAGS)
 	cd explorer && CGO_ENABLED=0 GOPROXY=off go test -mod=vendor -buildvcs=false -tags protocolv7,fixturev7 -c -o "$(RELAY_QA)/explorer.test" ./cmd/explorer
+
+# Explicit January candidates. Default profile 7 builds remain inspection-only.
+V7_OUT ?= release/local/v7-service
+V7_FLAGS = -DCONSTELLA_NETWORK=7 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -DCONSTELLA_V7_SERVICE=1 -Isrc
+.PHONY: v7-services v7-node v7-miner v7-explorer v7-checkpoint v7-wallet
+v7-services: v7-node v7-miner v7-explorer v7-checkpoint
+v7-node v7-miner:
+	mkdir -p "$(V7_OUT)"
+	$(CC) $(CFLAGS) $(V7_FLAGS) $(if $(filter v7-miner,$@),-DCONSTELLA_V7_MINER=1) -o "$(V7_OUT)/$@" $(CORE) $(APP) $(V6_DISK_SRC) $(LDFLAGS)
+
+v7-checkpoint:
+	mkdir -p "$(V7_OUT)"
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=7 -Isrc -o "$(V7_OUT)/$@" $(CORE) src/state_tree.c src/state_commitment.c deploy/monitoring/checkpoint_client.c $(LDFLAGS)
+
+v7-explorer:
+	mkdir -p "$(V7_OUT)"
+	cd explorer && CGO_ENABLED=0 go build -buildvcs=false -trimpath -mod=vendor -tags protocolv7,servicev7 -ldflags="-s -w" -o "$(abspath $(V7_OUT))/$@" ./cmd/explorer
+
+V7_CARGO_DIR = $(abspath $(V7_OUT))/cargo
+v7-wallet:
+	mkdir -p "$(V7_OUT)"
+	$(WALLET_BUILD_ENV) CARGO_TARGET_DIR="$(V7_CARGO_DIR)" cargo build --offline --locked --manifest-path wallet/Cargo.toml --features service-v7 --release --target $(WALLET_TARGET)
+	sh wallet/check-static.sh "$(V7_CARGO_DIR)/$(WALLET_TARGET)/release/constella-wallet"
+	cp "$(V7_CARGO_DIR)/$(WALLET_TARGET)/release/constella-wallet" "$(V7_OUT)/$@"
+
+.PHONY: v7-wallet-test
+v7-wallet-test: v7-wallet
+	cargo fmt --manifest-path wallet/Cargo.toml --check
+	cargo clippy --offline --locked --manifest-path wallet/Cargo.toml --features service-v7 --all-targets -- -D warnings
+	cargo test --offline --locked --manifest-path wallet/Cargo.toml --features service-v7
+	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=7 -Isrc -o "$(V7_OUT)/peer-test" $(CORE) src/state_tree.c src/state_commitment.c wallet/tests/peer.c $(LDFLAGS)
+	CONSTELLA_WALLET_TEST_BINARY="$(abspath $(V7_OUT))/v7-wallet" CONSTELLA_WALLET_TEST_CORE="$(abspath wallet/tests/embedded-core)" CONSTELLA_WALLET_TEST_PEER="$(abspath $(V7_OUT))/peer-test" cargo test --offline --locked --manifest-path wallet/Cargo.toml --features service-v7 real_core_lost_ack -- --ignored

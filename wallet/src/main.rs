@@ -68,7 +68,7 @@ pub fn expand(path: PathBuf) -> Result<PathBuf> {
 }
 fn run() -> Result<()> {
     let args = Args::parse();
-    #[cfg(feature = "statev6")]
+    #[cfg(all(feature = "statev6", not(feature = "service-v7")))]
     ensure!(
         args.profile && std::env::args_os().len() == 2,
         "Offline review wallet supports --profile and synthetic fixtures only"
@@ -89,7 +89,7 @@ fn run() -> Result<()> {
                 core["genesis_id"] == model::GENESIS_ID
                     && core["chain_id"] == model::CHAIN
                     && core["network"] == model::NETWORK,
-                "Development genesis mismatch"
+                "Wallet genesis mismatch"
             );
             let mut profile = profile;
             for field in [
@@ -102,7 +102,7 @@ fn run() -> Result<()> {
             ] {
                 profile[field] = core[field].clone();
             }
-            profile["offline_only"] = true.into();
+            profile["offline_only"] = (!cfg!(feature = "service-v7")).into();
             profile
         };
         println!("{profile}");
@@ -205,7 +205,7 @@ fn main() {
         }
         // The C resolver re-execs /proc/self/exe with an empty environment.
         // Dispatch before Clap, terminal setup, or any wallet/key access.
-        #[cfg(not(feature = "statev6"))]
+        #[cfg(any(not(feature = "statev6"), feature = "service-v7"))]
         Some(flag) if flag == "--resolve-seed" => {
             embedded_main(true);
             return;
@@ -222,7 +222,7 @@ fn embedded_main(resolver: bool) {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     unsafe extern "C" {
         fn constella_wallet_main(argc: libc::c_int, argv: *mut *mut libc::c_char) -> libc::c_int;
-        #[cfg(not(feature = "statev6"))]
+        #[cfg(any(not(feature = "statev6"), feature = "service-v7"))]
         fn resolve_main(argc: libc::c_int, argv: *mut *mut libc::c_char) -> libc::c_int;
     }
     let args: Vec<CString> = std::env::args_os()
@@ -235,9 +235,9 @@ fn embedded_main(resolver: bool) {
     let code = unsafe {
         libc::alarm(20);
         if resolver {
-            #[cfg(feature = "statev6")]
+            #[cfg(all(feature = "statev6", not(feature = "service-v7")))]
             unreachable!("no resolver in the offline wallet");
-            #[cfg(not(feature = "statev6"))]
+            #[cfg(any(not(feature = "statev6"), feature = "service-v7"))]
             resolve_main(args.len() as libc::c_int, argv.as_mut_ptr())
         } else {
             constella_wallet_main(args.len() as libc::c_int, argv.as_mut_ptr())

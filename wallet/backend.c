@@ -1,5 +1,6 @@
 /* One-shot wallet API. Never starts a node. Secret keys never cross stdout. */
 #include "net.h"
+#include "share.h"
 #include "params.h"
 #include "resolve.h"
 #include "tx.h"
@@ -12,15 +13,19 @@
 #include <string.h>
 #include <sys/random.h>
 
-#if CONSTELLA_NETWORK != 3 && CONSTELLA_NETWORK != 4 && CONSTELLA_NETWORK != 5
-#error "Select a supported v5 wallet network"
-#endif
-#if CONSTELLA_NETWORK == 4
+#if CONSTELLA_NETWORK == 7 && CONSTELLA_V7_WALLET
+#define WALLET_NETWORK "mainnet-v7"
+_Static_assert(SHARE_VERSION == 7 && NETWORK_MARKER == 9 && SHARE_SIZE == 156 &&
+               GENESIS_TIME == 1798761600ULL && NET_MAGIC == 0x4d375443u,
+               "unexpected v7 wallet identity");
+#elif CONSTELLA_NETWORK == 4
 #define WALLET_NETWORK "mainnet-v5"
 #elif CONSTELLA_NETWORK == 5
 #define WALLET_NETWORK "testnet-recovery-1"
-#else
+#elif CONSTELLA_NETWORK == 3
 #define WALLET_NETWORK "testnet-v5"
+#else
+#error "Unsupported wallet network"
 #endif
 
 static int fail(const char *code, const char *message) {
@@ -86,7 +91,19 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--resolve-seed")) return resolve_main(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "profile")) {
         uint8_t tag[8]; char chain[17]; tx_chain_id(tag); hex_enc(chain, tag, 8);
+#if CONSTELLA_NETWORK == 7
+        share_t genesis = {.version = SHARE_VERSION, .time = GENESIS_TIME,
+                           .bits = GENESIS_BITS, .rsv = NETWORK_MARKER};
+        uint8_t hash[32]; char id[65];
+        share_id(hash, &genesis); hex_enc(id, hash, 32);
+        printf("{\"ok\":true,\"api\":1,\"network\":\"%s\",\"chain_id\":\"%s\","
+               "\"genesis_id\":\"%s\",\"genesis_time\":%llu,\"wire_magic\":\"%08x\","
+               "\"marker\":%d,\"share_size\":%d,\"protocol_version\":%d,\"offline_only\":false}\n",
+               WALLET_NETWORK, chain, id, (unsigned long long)GENESIS_TIME,
+               NET_MAGIC, NETWORK_MARKER, SHARE_SIZE, SHARE_VERSION);
+#else
         printf("{\"ok\":true,\"api\":1,\"network\":\"%s\",\"chain_id\":\"%s\"}\n", WALLET_NETWORK, chain);
+#endif
         return 0;
     }
     if (argc == 3 && (!strcmp(argv[1], "new") || !strcmp(argv[1], "address"))) {
@@ -114,7 +131,7 @@ int main(int argc, char **argv) {
         if (load(&w, argv[2], 0)) return 1;
         memcpy(t.from, w.pk, 32);
         if (query(argv[3], t.from, &a)) {
-            crypto_wipe(&w, sizeof w); return fail("offline", "Cannot verify balance with the v5 node.");
+            crypto_wipe(&w, sizeof w); return fail("offline", "Cannot verify balance with the selected node.");
         }
         if (a.nonce != t.nonce || a.next != t.nonce || a.balance < t.amount + t.fee) {
             crypto_wipe(&w, sizeof w);

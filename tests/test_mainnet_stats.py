@@ -139,6 +139,8 @@ class StatsTests(unittest.TestCase):
                 services = cfg["services"]
                 self.assertEqual(len(services), 8)
                 explorer = services["explorer"]
+                self.assertEqual(explorer["environment"]["EXPLORER_CHAIN_ID"], packet["chain_id"])
+                self.assertEqual(services["node"]["environment"]["CONSTELLA_CHAIN_ID"], packet["chain_id"])
                 self.assertEqual(explorer["environment"]["EXPLORER_OBSERVATORY"], "1")
                 self.assertEqual("EXPLORER_OBSERVATORY_SOCKET" in explorer["environment"], telemetry)
                 self.assertEqual("CONSTELLA_OBSERVE_SOCKET" in services["node"]["environment"], telemetry)

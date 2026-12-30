@@ -12,6 +12,8 @@
 #include "recovery.h"
 #include "vendor/monocypher.h"
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -73,6 +75,40 @@ static int read_header(int index, entry_t *entry) {
     return -1;
 }
 static const char *env(const char *k, const char *d) { const char *v = getenv(k); return v && *v ? v : d; }
+
+#if CONSTELLA_V7_SERVICE
+#if CONSTELLA_NETWORK != 7 || !CONSTELLA_RECOVERY || !CONSTELLA_STATE_LEDGER
+#error "January service requires profile 7, durable recovery and parent validation"
+#endif
+static int service_config(void) {
+    uint8_t id[8]; char chain[17];
+    tx_chain_id(id); hex_enc(chain, id, sizeof id);
+    if (strcmp(env("CONSTELLA_CHAIN_ID", ""), chain) ||
+        strcmp(env("CONSTELLA_PORT", ""), "7045") ||
+        !*env("CONSTELLA_DATA", "") || !*env("CONSTELLA_PEERS", "") ||
+        strcmp(env("CONSTELLA_PRIVATE_NET", ""), "0") ||
+        strcmp(env("CONSTELLA_REINDEX", "0"), "0")) return -1;
+#if CONSTELLA_V7_MINER
+    const char *sensor = "/thermal/mining_cpu_millidegrees";
+    struct stat st;
+    int cap;
+    uint8_t payout[32] = {0}, zero[32] = {0};
+    /* A retained thermal permission must never resume work on a restart. */
+    if (strcmp(env("CONSTELLA_MINE", ""), "1") ||
+        strcmp(env("CONSTELLA_TEMP_FILE", ""), sensor) ||
+        parse_int(getenv("CONSTELLA_TEMP_MAX"), 40, 90, &cap) ||
+        strcmp(env("CONSTELLA_DUTY", ""), "25") ||
+        strcmp(env("CONSTELLA_THREADS", ""), "2") ||
+        strcmp(env("CONSTELLA_BATTERY_PAUSE", ""), "1") ||
+        *env("CONSTELLA_ADVERTISE", "") || hex_dec(payout, 32, env("CONSTELLA_ADDR", "")) ||
+        !memcmp(payout, zero, 32) || lstat(sensor, &st) == 0 || errno != ENOENT) return -1;
+#else
+    if (strcmp(env("CONSTELLA_MINE", ""), "0")) return -1;
+#endif
+    return 0;
+}
+#endif
+
 static int env_int(const char *key, const char *fallback, int min, int max, int *out) {
     const char *value = getenv(key);
     return parse_int(value ? value : fallback, min, max, out);
@@ -333,6 +369,10 @@ uint64_t node_next_share_time_vector(uint64_t parent_time, int64_t now) {
     return next_share_time(parent_time, now);
 }
 
+#if PARENT_STATE_PROFILE
+static int awaiting_genesis;
+#endif
+
 static void update_job(void) {
     if (!mining_enabled) return;
     int tip = chain_tip();
@@ -349,8 +389,13 @@ static void update_job(void) {
     memcpy(s.prev, t->id, 32);
     int64_t now = now_sec();
 #if PARENT_STATE_PROFILE
-    if (now < (int64_t)GENESIS_TIME) return;
+    awaiting_genesis = now < (int64_t)GENESIS_TIME;
+    if (awaiting_genesis) return;
+#if CONSTELLA_RECOVERY && CONSTELLA_STATE_LEDGER
+    if (chain_tip_checkpoint(tip, s.parent_state)) {
+#else
     if (chain_parent_checkpoint(tip, s.parent_state)) {
+#endif
         log_msg("fatal: cannot commit the parent state");
         failed = 1; running = 0;
         return;
@@ -696,6 +741,12 @@ int node_sci_drain_vector(int fd, const uint8_t anchor[32], const uint8_t miner[
 }
 
 int node_run(void) {
+#if CONSTELLA_V7_SERVICE
+    if (service_config()) {
+        log_msg("fatal: v7 requires explicit chain, role and isolated storage configuration");
+        return 1;
+    }
+#endif
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
     signal(SIGPIPE, SIG_IGN);
@@ -863,6 +914,10 @@ int node_run(void) {
             log_msg("fatal: cannot recover changed shares"); failed = 1; running = 0; break;
         }
         service_recovery();
+#if PARENT_STATE_PROFILE
+        /* A held miner can reach genesis without a peer event or tip change. */
+        if (awaiting_genesis && now_sec() >= (int64_t)GENESIS_TIME) job_dirty = 1;
+#endif
         if (job_dirty) { update_job(); job_dirty = 0; }
         int64_t t = now_sec();
         net_tick();
