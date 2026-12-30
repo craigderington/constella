@@ -20,6 +20,37 @@ def port():
         return sock.getsockname()[1]
 
 
+def wait_for_balances(nodes, ports, address, height, seconds):
+    # Replay can temporarily occupy the event loop under the sanitizers.
+    # Bound the entire phase, including retries, by its original deadline.
+    deadline = time.monotonic() + seconds
+    last = "no response"
+    while time.monotonic() < deadline:
+        answers = []
+        for node, port_number in zip(nodes, ports, strict=True):
+            assert node.poll() is None, f"validator on {port_number} exited"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result = subprocess.run(
+                    [BINARY, "balance", f"127.0.0.1:{port_number}", address],
+                    capture_output=True, timeout=min(4, remaining))
+            except subprocess.TimeoutExpired:
+                last = f"balance query timed out on {port_number}"
+                break
+            assert result.returncode in (0, 1), (result.returncode, result.stderr)
+            assert b"Sanitizer" not in result.stderr and b"runtime error:" not in result.stderr, result.stderr
+            if result.returncode or f"height {height})".encode() not in result.stdout:
+                last = (port_number, result.stdout, result.stderr)
+                break
+            answers.append(result.stdout)
+        else:
+            return answers
+        time.sleep(max(0, min(.1, deadline - time.monotonic())))
+    raise AssertionError(f"validators did not reach height {height} within {seconds}s: {last}")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="constella-validator-") as temporary:
         lab = Path(temporary)
@@ -75,24 +106,10 @@ def main():
                 configurations.append(settings)
                 log = (lab / f"node-{index}.log").open("wb"); logs.append(log)
                 nodes.append(subprocess.Popen([BINARY], cwd=ROOT, env=settings, stdout=log, stderr=log))
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                disconnected = subprocess.run([BINARY, "balance", f"127.0.0.1:{ports[1]}", address], capture_output=True, timeout=4)
-                if disconnected.returncode == 0: break
-                time.sleep(.1)
-            assert disconnected.returncode == 0 and b"height 0)" in disconnected.stdout
+            wait_for_balances(nodes[1:], ports[1:], address, 0, 10)
             healed.set()
-            responses = []
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
-                assert all(n.poll() is None for n in nodes), "validator exited"
-                responses = [subprocess.run([BINARY, "balance", f"127.0.0.1:{p}", address],
-                                            capture_output=True, timeout=4) for p in ports]
-                if all(r.returncode == 0 and b"height 28)" in r.stdout for r in responses):
-                    break
-                time.sleep(.1)
-            assert len(responses) == 2 and all(b"height 28)" in r.stdout for r in responses)
-            assert responses[0].stdout == responses[1].stdout, "replayed/synced ledgers differ"
+            responses = wait_for_balances(nodes, ports, address, 28, 20)
+            assert responses[0] == responses[1], "replayed/synced ledgers differ"
             for index, node in enumerate(nodes):
                 assert not (lab / str(index) / "wallet.key").exists()
                 assert (lab / str(index) / "node.key").stat().st_mode & 0o777 == 0o600
@@ -101,7 +118,7 @@ def main():
                 if tasks.exists():
                     assert len(list(tasks.iterdir())) == 1, "unexpected worker thread"
             assert (lab / "do-not-read-spending-key").read_bytes() == sentinel
-            reference = responses[0].stdout
+            reference = responses[0]
             # Abrupt process death releases the writer lock. Its durable history
             # and a cold backup both have to reproduce the same account state.
             nodes[1].kill(); nodes[1].wait(timeout=5)
@@ -119,13 +136,7 @@ def main():
             log = (lab / "node-2.log").open("wb"); logs.append(log)
             nodes.append(subprocess.Popen([BINARY], cwd=ROOT, env=restored, stdout=log, stderr=log))
             for index in (1,2):
-                deadline = time.monotonic() + 10
-                while time.monotonic() < deadline:
-                    result = subprocess.run([BINARY,"balance",f"127.0.0.1:{ports[index]}",address], capture_output=True, timeout=4)
-                    if result.returncode == 0 and result.stdout == reference: break
-                    assert nodes[index].poll() is None, "restart/restore exited"
-                    time.sleep(.1)
-                assert result.returncode == 0 and result.stdout == reference
+                assert wait_for_balances([nodes[index]], [ports[index]], address, 28, 10) == [reference]
                 assert (lab / str(index) / "shares.v3").read_bytes() == retained
                 assert (lab / str(index) / "node.key").read_bytes() == identity
                 assert not (lab / str(index) / "wallet.key").exists()

@@ -1,3 +1,5 @@
 FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
-COPY deploy/public-testnet/temperature.sh /temperature.sh
+# A private checkout can have mode 0600. The non-root helper must be able
+# to read its public script even when the builder used a restrictive umask.
+COPY --chmod=0444 deploy/public-testnet/temperature.sh /temperature.sh
 ENTRYPOINT ["/bin/sh", "/temperature.sh"]
