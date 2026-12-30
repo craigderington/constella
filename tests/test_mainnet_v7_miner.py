@@ -39,6 +39,7 @@ class JanuaryCommissioning(baseline.LinuxCommissioning):
 
     def test_helper_restart_revokes_prior_link_before_sampling(self):
         services = self.config['services']
+        self.assertEqual(services['node']['environment']['CONSTELLA_CHAIN_ID'], self.network['chain_id'])
         self.assertEqual(services['node']['depends_on']['temperature']['condition'], 'service_healthy')
         entry = services['temperature']['entrypoint']
         self.assertEqual(entry[:2], ['/bin/sh', '-ec'])

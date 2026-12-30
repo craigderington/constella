@@ -33,6 +33,7 @@ int            chain_init(const char *datadir, accept_fn cb);
 int chain_parent_checkpoint(int parent, uint8_t out[32]);
 #if CONSTELLA_RECOVERY && CONSTELLA_STATE_LEDGER
 void chain_close_validation_cursor(void);
+int chain_tip_checkpoint(int parent, uint8_t out[32]);
 #endif
 #endif
 int            chain_submit(const uint8_t *msg, size_t len, uint8_t missing[32], int64_t now);

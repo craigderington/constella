@@ -272,16 +272,20 @@ class BackendTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith('CONSTELLA_')}
         env.update(CONSTELLA_DATA=str(data), CONSTELLA_PORT=str(port), CONSTELLA_MINE='0', CONSTELLA_PEERS='127.0.0.1:1')
         with (self.root / 'node.log').open('w') as log:
-            def start():
-                p = subprocess.Popen([ROOT / 'constella-testnet-v5'], env=env, stdout=log, stderr=log)
+            def start(*, import_fixture=False):
+                # Import the helper's raw v5 share once. Restart from LMDB without reindexing.
+                node_env = dict(env, CONSTELLA_REINDEX='1') if import_fixture else env
+                p = subprocess.Popen([ROOT / 'constella-testnet-v5'], env=node_env, stdout=log, stderr=log)
                 for _ in range(60):
                     try:
                         self.backend.call('balance', peer, sender); return p
                     except WalletError:
-                        if p.poll() is not None: self.fail('real node exited')
+                        if p.poll() is not None:
+                            detail = Path(log.name).read_text(errors='replace')[-1024:]
+                            self.fail(f'fixture node exited with code {p.returncode}: {detail}')
                         time.sleep(.05)
                 p.terminate(); p.wait(timeout=5); self.fail('real node unavailable')
-            p = start()
+            p = start(import_fixture=True)
             try:
                 self.assertEqual(self.backend.call('balance', peer, sender)['balance'], '1500000000')
                 tx = self.backend.call('prepare', key, peer, self.addr, '1', '.001', '0')
@@ -290,6 +294,8 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(self.backend.call('balance', peer, self.addr)['balance'], '100000000')
                 self.assertEqual(self.backend.call('balance', peer, sender)['nonce'], '1')
                 p.terminate(); p.wait(timeout=5); self.assertEqual(p.returncode, 0)
+                # Prove the committed ledger survives without the original import file.
+                fixture.rename(self.root / 'funding-share.raw')
                 p = start()
                 self.assertEqual(self.backend.call('balance', peer, self.addr)['balance'], '100000000')
                 self.assertEqual(self.backend.call('balance', peer, sender)['nonce'], '1')

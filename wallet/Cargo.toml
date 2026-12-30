@@ -13,6 +13,7 @@ recovery-testnet = []
 mainnet = ["dep:bech32"]
 statev6 = ["embedded-core"]
 mainnet-v7 = ["statev6"]
+service-v7 = ["mainnet-v7", "dep:bech32"]
 
 [dependencies]
 anyhow = "1.0"

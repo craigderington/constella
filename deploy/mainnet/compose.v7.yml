@@ -1,6 +1,9 @@
 # Render after compose.yml. Keep data, network names and the database separate.
 name: constella-mainnet-v7
 services:
+  node:
+    environment:
+      CONSTELLA_CHAIN_ID: '9f2becd0017a600e'
   postgres:
     environment:
       POSTGRES_DB: explorer_mainnet_v7
@@ -8,6 +11,7 @@ services:
       test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U constella -d explorer_mainnet_v7']
   explorer:
     environment:
+      EXPLORER_CHAIN_ID: '9f2becd0017a600e'
       EXPLORER_DB: 'postgres://constella:${MAINNET_DB_PASSWORD:?set password}@postgres:5432/explorer_mainnet_v7?sslmode=disable'
 volumes:
   mainnet-node-data: {name: constella-mainnet-v7-node-data}

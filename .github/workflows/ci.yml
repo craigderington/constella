@@ -112,6 +112,19 @@ jobs:
             --out release/local/recovery-lifecycle
           python3 tools/package-release.py --out "dist/constella-0.1.0-rc.1-${{ runner.arch }}" \
             --wallet "wallet/target/$WALLET_TARGET/release/constella-wallet"
+      - name: Isolated v7 service and wallet rehearsal
+        run: |
+          unset EXPLORER_TEST_DB
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 ;;
+            ARM64) arch=arm64 ;;
+            *) exit 1 ;;
+          esac
+          bin="$RUNNER_TEMP/v7-native"
+          (cd explorer && go test -mod=vendor -count=1 -tags protocolv7,servicev7 ./...)
+          make v7-services v7-wallet-test V7_OUT="$bin" WALLET_TARGET="$WALLET_TARGET" WALLET_LINKER=musl-gcc
+          bash tests/v7_services.sh "$bin"
+          python3 -IB tools/package-v7.py --arch "$arch" --binaries "$bin" --out "$RUNNER_TEMP/v7-review"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: constella-testnet-${{ runner.arch }}
@@ -160,7 +173,7 @@ jobs:
       - name: Reachable Go vulnerability scan
         run: |
           GOBIN="$RUNNER_TEMP/security" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          for tags in protocolv5 protocolv5,recoverytestnet protocolv5,mainnet protocolv7; do
+          for tags in protocolv5 protocolv5,recoverytestnet protocolv5,mainnet protocolv7 protocolv7,servicev7; do
             echo "Scanning Explorer with tags $tags"
             "$RUNNER_TEMP/security/govulncheck" -C explorer -tags="$tags" ./...
           done

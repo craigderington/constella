@@ -43,6 +43,12 @@ int chain_interrupted(void) { return interrupted && interrupted(); }
 /* Private derived state, distinct from the ledger at the winning tip.
  * A rejected child can move this cursor only to an already validated parent. */
 static ledger_t validation_cursor;
+/* Node loop only. Reuse the incremental validation cursor for job templates
+ * without walking the full chain or moving the serving ledger. */
+int chain_tip_checkpoint(int parent, uint8_t out[32]) {
+    if (parent != chain_tip()) return -1;
+    return ledger_disk_parent(&validation_cursor, parent, out);
+}
 void chain_close_validation_cursor(void) { ledger_free(&validation_cursor); }
 
 static int open_validation_cursor(int parent) {

@@ -61,12 +61,18 @@ class Release(unittest.TestCase):
         for name in ['LICENSE', '.env.example', 'tests/fixtures/low-order-keys.txt']:
             self.assertFalse(guard.forbidden(name), name)
 
-    def test_source_versions_and_site_match_active_network(self):
+    def test_historical_release_matches_miner_and_source_version(self):
         network = json.loads((ROOT/'release/network.json').read_text())
         self.assertEqual(network['chain_id'], miner.CHAIN)
         self.assertIn(network['chain_id'], (ROOT/'README.md').read_text())
-        self.assertIn(network['chain_id'], (ROOT/'site/index.html').read_text())
         self.assertIn((ROOT/'release/VERSION').read_text().strip(), (ROOT/'src/version.h').read_text())
+
+    def test_homepage_uses_recovery_testnet(self):
+        recovery = json.loads((ROOT/'release/testnet-recovery-1.json').read_text())
+        home = (ROOT/'site/index.html').read_text()
+        self.assertIn(recovery['chain_id'], (ROOT/'README.md').read_text())
+        self.assertTrue(recovery['chain_id'] in home, 'Homepage is missing the recovery testnet ID')
+        self.assertFalse(miner.CHAIN in home, 'Homepage still advertises the retired v5 chain')
 
     def test_public_compose_is_validation_only_with_private_database(self):
         # Compose interpolation/config parsing requires its CLI, not a daemon.

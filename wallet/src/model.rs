@@ -89,14 +89,18 @@ pub const DEFAULT_EXPLORER: &str = if cfg!(any(
 } else {
     "https://explorer.catasterism.xyz"
 };
-pub const COIN_LABEL: &str = if cfg!(feature = "statev6") {
+pub const COIN_LABEL: &str = if cfg!(feature = "service-v7") {
+    "mainnet v7 candidate (unaudited)"
+} else if cfg!(feature = "statev6") {
     "offline development fixtures"
 } else if cfg!(feature = "mainnet") {
     "mainnet coins (prelaunch candidate; unaudited)"
 } else {
     "testnet coins"
 };
-pub const DESCRIPTION: &str = if cfg!(feature = "mainnet-v7") {
+pub const DESCRIPTION: &str = if cfg!(feature = "service-v7") {
+    "Constella mainnet v7 candidate — unaudited; explicit node required"
+} else if cfg!(feature = "mainnet-v7") {
     "Constella mainnet v7 review wallet, offline only"
 } else if cfg!(feature = "statev6") {
     "Constella statev6 offline development wallet — profile and synthetic fixtures only"
@@ -461,7 +465,8 @@ impl Wallet {
                 }
             } else if let Some(h) = row {
                 if h["status"] == "applied"
-                    && (!cfg!(feature = "mainnet") || fresh_nonce.is_some())
+                    && (!cfg!(any(feature = "mainnet", feature = "service-v7"))
+                        || fresh_nonce.is_some())
                     && ["from", "to"].iter().all(|k| h[k] == r[k])
                     && ["amount", "fee", "nonce"]
                         .iter()

@@ -1,0 +1,27 @@
+# Context is created by package-v7.py from the tested native binaries.
+FROM scratch AS base
+ARG VCS_REF
+LABEL org.opencontainers.image.source="https://github.com/craigderington/constella" \
+      org.opencontainers.image.revision=$VCS_REF \
+      org.constella.profile="mainnet-v7-candidate" org.constella.release-approved="false" \
+      org.constella.chain="9f2becd0017a600e"
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
+COPY licenses/ /licenses/
+
+FROM base AS validator
+LABEL org.constella.role="validator"
+COPY --chmod=0755 v7-node /constella
+ENV CONSTELLA_MINE=0
+EXPOSE 7045
+ENTRYPOINT ["/constella"]
+
+FROM base AS miner
+LABEL org.constella.role="miner"
+COPY --chmod=0755 v7-miner /constella
+ENTRYPOINT ["/constella"]
+
+FROM base AS explorer
+LABEL org.constella.role="explorer"
+COPY --chmod=0755 v7-explorer /explorer
+EXPOSE 3071
+ENTRYPOINT ["/explorer"]

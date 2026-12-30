@@ -40,7 +40,14 @@ fn main() {
         .flag("-ffunction-sections")
         .flag("-fdata-sections")
         .opt_level_str("s");
-    if statev6 {
+    let service = std::env::var_os("CARGO_FEATURE_SERVICE_V7").is_some();
+    if service {
+        build.define("CONSTELLA_V7_WALLET", "1");
+        build
+            .file("../src/state_tree.c")
+            .file("../src/state_commitment.c");
+    }
+    if statev6 && !service {
         // Offline interop only. Exclude the keyfile, resolver and networking backends.
         for source in ["blake2b", "share", "tx", "util", "vendor/monocypher"] {
             build.file(format!("../src/{source}.c"));

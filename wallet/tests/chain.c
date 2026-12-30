@@ -53,9 +53,14 @@ int main(int argc, char **argv) {
         net_client_t client;
         if (net_client_open(&client, argv[4], &wallet)) return 1;
         bad = net_client_send(&client, MSG_SHARE, raw, (uint16_t)len);
-        /* A following account response is a barrier: the real node processed this share. */
+        /* Account queries are withheld until the ledger catches up after net_process.
+         * Fetch the accepted share here; the wallet checks balances on a new connection. */
+        uint8_t id[32], reply[NET_MAXPAY];
+        share_id(id, &s);
         uint16_t n;
-        if (!bad) bad = net_client_send(&client, MSG_GETACCT, tx.to, 32) || net_client_wait(&client, MSG_ACCT, raw, &n) || n != 28;
+        if (!bad) bad = net_client_send(&client, MSG_GETSHARE, id, sizeof id) ||
+                        net_client_wait(&client, MSG_SHARE, reply, &n) ||
+                        n != len || memcmp(reply, raw, len);
         net_client_close(&client);
         return bad;
     }

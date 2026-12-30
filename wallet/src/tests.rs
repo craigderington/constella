@@ -635,7 +635,7 @@ fn selected_network_has_separate_keys_receipts_and_labels() {
     }
 }
 
-#[cfg(feature = "mainnet")]
+#[cfg(any(feature = "mainnet", feature = "service-v7"))]
 #[test]
 fn mainnet_ui_requires_checksummed_recipient_before_account_or_signing_access() {
     let mut f = Fixture::new();

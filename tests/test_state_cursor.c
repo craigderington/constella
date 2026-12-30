@@ -29,6 +29,12 @@ static void compare(int parent) {
 #endif
     assert(ledger_tip(&validation_cursor) == parent && chain_tip() == before);
     assert(!memcmp(actual, expected, 32));
+    if (parent == before) {
+        assert(!chain_tip_checkpoint(parent, actual));
+        assert(!memcmp(actual, expected, 32));
+    } else {
+        assert(chain_tip_checkpoint(parent, actual));
+    }
     /* Independent Go replay of both synthetic branch tips. */
     if (parent == 1025 || parent == 1794) {
 #if CONSTELLA_NETWORK == 7

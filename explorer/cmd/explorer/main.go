@@ -50,7 +50,12 @@ func main() {
 		return
 	}
 	if proto.ShareVersion == 7 {
-		log.Fatal("mainnet-v7 review build permits --version only")
+		if !serviceV7 {
+			log.Fatal("mainnet-v7 review build permits --version only")
+		}
+		if os.Getenv("EXPLORER_CHAIN_ID") != proto.ChainIDHex() {
+			log.Fatal("explicit matching EXPLORER_CHAIN_ID required for v7")
+		}
 	}
 	if *checkUI != "" {
 		if _, err := web.NewUI(*checkUI); err != nil {
