@@ -3,7 +3,7 @@
   "status": "review",
   "launch_hold": true,
   "network_frozen": false,
-  "mainnet_approved": false,
+  "mainnet_approved": true,
   "independently_audited": false,
   "c_profile": 7,
   "go_tags": "protocolv7",
