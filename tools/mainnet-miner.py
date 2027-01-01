@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hold/release a separately commissioned physical mainnet miner. Never cloud."""
 import argparse
+import calendar
 import datetime as dt
 import hashlib
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +22,9 @@ REVIEW_GENESIS = '49779ddff252a324863f0e86833ce54338eff8dfb8c727d75db5e914df9a87
 QUALIFIED_MANIFEST_SHA256 = None
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 LAUNCH_TARGET_UTC = 1798761600  # 2027-01-01T00:00:00Z
+# Operational floor for Craig's fleet. Never change the protocol timestamp
+# to reschedule local mining. The hold action remains available at all times.
+MINING_NOT_BEFORE_UTC = 1798779600  # 2027-01-01T00:00:00-05:00
 
 
 def require(ok, message):
@@ -48,6 +53,61 @@ def check_release_identity(network):
 def genesis_reached(network, now):
     start = network.get('genesis_time')
     return type(start) is int and 0 < start <= now.timestamp()
+
+
+def release_time_reached(network, now):
+    return (now.utcoffset() is not None and genesis_reached(network, now) and
+            now.timestamp() >= MINING_NOT_BEFORE_UTC)
+
+
+def release_window(args, network, manifest):
+    """Use the authenticated decision object, never a second read of its window."""
+    require(args.packet_dir and args.records and args.allowed_signers,
+            'release needs the reviewed packet, private records and independent signer list')
+    require(not args.allowed_signers.resolve().is_relative_to(args.packet_dir.resolve()),
+            'signer trust cannot come from the packet')
+    # Import only for release. Emergency hold must work without the verifier.
+    if not sys.path or sys.path[0] != str(ROOT / 'tools'):
+        sys.path.insert(0, str(ROOT / 'tools'))
+    import mainnet_packet as packet
+    import mainnet_release_check as check
+    roadmap = check.read(ROOT / 'release/storage-roadmap.json')
+    inspected = packet.inspect(args.packet_dir, network, ROOT)
+    decision = packet.verify_decision(ROOT, network, roadmap, inspected, args.records,
+                                      args.allowed_signers, dt.datetime.now(dt.timezone.utc))
+    require(isinstance(decision, dict) and
+            decision['manifest_sha256'] == hashlib.sha256(manifest).hexdigest(),
+            'signed decision does not cover the selected miner manifest')
+    blockers = []
+    check.assess(network, roadmap, check.profiles(ROOT, current=True), blockers, decision_verified=True)
+    require(not blockers, 'release assessment failed: ' + ', '.join(blockers))
+    # The helper has a whole-second clock. Round inward so every permitted
+    # second lies entirely inside the signed window, even for subsecond bounds.
+    def stamp(name):
+        value = decision[name]
+        # fromisoformat silently truncates digits beyond microseconds.
+        require(isinstance(value, str) and
+                re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?Z', value),
+                'expected an exact UTC decision timestamp with at most microsecond precision')
+        return packet.evidence.stamp(value)
+    lower = max(stamp('decided_utc'), stamp('window_start_utc'))
+    upper = stamp('window_end_utc')
+    start = max(network['genesis_time'], MINING_NOT_BEFORE_UTC,
+                calendar.timegm(lower.utctimetuple()) + bool(lower.microsecond))
+    end = calendar.timegm(upper.utctimetuple())
+    require_window(start, end, dt.datetime.now(dt.timezone.utc))
+    return decision, start, end
+
+
+def require_window(start, end, now):
+    require(now.utcoffset() is not None and start <= now.timestamp() < end,
+            'outside signed mining window; stays held')
+
+
+def helper_time_guard(start, end):
+    # Recheck inside the helper after process startup, immediately before ln.
+    return ('now=$(date +%s); test "$now" -ge ' + str(start) +
+            '; test "$now" -lt ' + str(end) + '; ')
 
 
 def check_first_miner(network, hostname, payout):
@@ -162,6 +222,12 @@ def check_commissioning(config, network, node, helper):
                     env.get('SENSOR_NAME') and 'SOURCE_FILE' not in env and 'THERMAL_OUTPUT' not in env,
                     'expected isolated native Linux hwmon helper')
             continue
+        if project == REVIEW_PROJECT:
+            require(labels.get('org.constella.profile') == 'mainnet-v7' and
+                    labels.get('org.constella.role') == 'miner' and
+                    labels.get('org.constella.chain') == network['chain_id'] and
+                    labels.get('org.constella.release-approved') == 'true',
+                    'expected explicit v7 release labels on the qualified miner')
         require(labels.get('org.constella.release-approved') in (None, 'true') and
                 not labels.get('org.constella.profile', '').endswith('-candidate'), 'candidate node image')
         require(labels.get('org.constella.chain') in (None, network['chain_id']) and
@@ -187,6 +253,9 @@ def main():
     parser.add_argument('--explorer')
     parser.add_argument('--genesis-bootstrap', action='store_true')
     parser.add_argument('--receipt', type=Path)
+    parser.add_argument('--packet-dir', type=Path, help='release only, unpacked reviewed packet')
+    parser.add_argument('--records', type=Path, help='release only, signed decision and original reports')
+    parser.add_argument('--allowed-signers', type=Path, help='release only, independent public signer list')
     args = parser.parse_args()
     manifest = args.manifest.read_bytes()
     network = json.loads(manifest, object_pairs_hook=unique_fields)
@@ -204,13 +273,15 @@ def main():
                 'only the final approved release is eligible')
         require(hashlib.sha256(manifest).hexdigest() == QUALIFIED_MANIFEST_SHA256,
                 'manifest has no independently qualified packet pin')
-        require(genesis_reached(network, dt.datetime.now(dt.timezone.utc)), 'genesis time missing or not reached')
+        require(release_time_reached(network, dt.datetime.now(dt.timezone.utc)),
+                'genesis or operator mining time missing or not reached')
         require(args.checkpoint_client and args.explorer and args.receipt, 'release needs matching client, approved Explorer and a new receipt path')
         require(args.explorer.startswith('https://') and args.explorer.rstrip('/') == network['explorer'].rstrip('/'),
                 'use the approved HTTPS mainnet Explorer')
         require(not args.receipt.exists(), 'never overwrite release evidence')
         require(not any(k.startswith('MAINNET_') for k in os.environ),
                 'clear inherited MAINNET_ variables so they cannot override the miner env file')
+        decision, start, end = release_window(args, network, manifest)
     compose = DOCKER + ['compose', '--env-file', str(args.env_file.resolve()), '-p', project,
                         '-f', str(ROOT / 'deploy/mainnet' / template)]
     def run(command):
@@ -271,7 +342,7 @@ def main():
               'value=$(cat /thermal/cpu_millidegrees); case "$value" in ""|*[!0-9]*) exit 1;; esac; '
               'age=$(( $(date +%s) - $(stat -c %Y /thermal/cpu_millidegrees) )); '
               'test "$age" -ge 0; test "$age" -le 3; test "$value" -ge 1000; test "$value" -lt ' + str(cap) + '; '
-              'test "$(date +%s)" -ge ' + str(network['genesis_time']) + '; '
+              + helper_time_guard(start, end) +
               'ln -s cpu_millidegrees /thermal/mining_cpu_millidegrees')
     os.umask(0o077)
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
@@ -280,9 +351,14 @@ def main():
         json.dump({'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'container': node['Id'], 'image': node['Image'],
                    'helper': helper['Id'], 'helper_image': helper['Image'], 'genesis_bootstrap': args.genesis_bootstrap,
                    'checkpoint': local, 'checkpoint_sha256': digest,
+                   'mining_not_before_utc': MINING_NOT_BEFORE_UTC,
+                   'window_start_utc': decision['window_start_utc'],
+                   'window_end_utc': decision['window_end_utc'],
+                   'packet_sha256': decision['packet_sha256'],
                    'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
                    'phase': 'release_requested; check actual duty and accepted shares separately'}, stream, indent=2)
         stream.flush(); os.fsync(stream.fileno())
+    require_window(start, end, dt.datetime.now(dt.timezone.utc))
     run(helper_exec + ['-eu', '-c', script])
     print('Mining gate released; verify actual duty, fresh telemetry and accepted shares. Receipt retained.')
 

@@ -1,6 +1,7 @@
 /* Isolated development backend. Shared arithmetic above uses owned account IO.
- * Every transition commits accounts, tree, context, totals, tip and undo in one
- * LMDB transaction. History remains retained; pruning is a later milestone. */
+ * Accounts, tree, context, totals, tip and undo commit together. Serving ledgers
+ * commit every transition. The disposable v7 validation cursor may commit up
+ * to 32 verified transitions together. History remains retained. */
 #include "state_lmdb.h"
 #include "state_commitment.h"
 #include "state_snapshot.h"
@@ -19,7 +20,7 @@ typedef struct ledger_disk {
     uint8_t meta[DISK_META_BYTES];
     disk_change changed[DISK_TOUCH_MAX];
     uint8_t journal[DISK_UNDO_MAX];
-    unsigned count;
+    unsigned count, pending;
     int writing, loaded, failed;
 } ledger_disk;
 
@@ -279,12 +280,23 @@ static int disk_read_undo(ledger_disk *d, const uint8_t expected[DISK_META_BYTES
     d->count = count; return 0;
 }
 static int disk_recover_failure(ledger_t *L) {
-    ledger_disk *d = L->disk; state_db_abort(d->db); d->writing = 0; L->record = NULL;
+    ledger_disk *d = L->disk; state_db_abort(d->db); d->pending = 0; d->writing = 0; L->record = NULL;
     (void)disk_load(L); return -1;
 }
-static int disk_append(ledger_t *L, int index) {
+/* These transactions belong to the derived cursor alone. A stopped or
+ * failed move discards just the uncommitted group. Reopen validates the
+ * previous group boundary before it can serve as another parent. */
+static int disk_flush_steps(ledger_disk *d) {
+    if (!d->pending) return 0;
+    d->pending = 0;
+    return state_db_commit(d->db);
+}
+static int disk_finish_step(ledger_disk *d, unsigned limit) {
+    return ++d->pending >= limit ? disk_flush_steps(d) : 0;
+}
+static int disk_append(ledger_t *L, int index, unsigned limit) {
     ledger_disk *d = L->disk; uint8_t next[DISK_META_BYTES], key[33]; entry_t entry;
-    if (chain_header(index, &entry) || entry.parent != L->cache->tip || state_db_begin(d->db, 1) || disk_base(d)) return disk_recover_failure(L);
+    if (chain_header(index, &entry) || entry.parent != L->cache->tip || (!d->pending && state_db_begin(d->db, 1)) || disk_base(d)) return disk_recover_failure(L);
 #if PARENT_STATE_PROFILE
     if (entry.height != recovery_read64(d->meta + 80) + 1 || memcmp(entry.s.prev, d->meta + 48, 32))
         return disk_recover_failure(L);
@@ -297,13 +309,13 @@ static int disk_append(ledger_t *L, int index) {
     if (disk_pack_meta(L, next)) return disk_recover_failure(L);
     size_t length = disk_encode_undo(d, next); disk_undo_key(key, next);
     if (state_db_blob_put(d->db, key, sizeof key, d->journal, length, 1) ||
-        state_db_blob_put(d->db, "C", 1, next, sizeof next, 0) || disk_check_state(d, next) || state_db_commit(d->db)) return disk_recover_failure(L);
+        state_db_blob_put(d->db, "C", 1, next, sizeof next, 0) || disk_check_state(d, next) || disk_finish_step(d, limit)) return disk_recover_failure(L);
     memcpy(d->meta, next, sizeof next); d->writing = 0; return 0;
 }
-static int disk_rewind(ledger_t *L) {
+static int disk_rewind(ledger_t *L, unsigned limit) {
     ledger_disk *d = L->disk; uint8_t previous[DISK_META_BYTES], actual[DISK_META_BYTES], key[33];
     int from = L->cache->tip;
-    if (state_db_begin(d->db, 1) || disk_base(d) || disk_read_undo(d, d->meta)) return disk_recover_failure(L);
+    if ((!d->pending && state_db_begin(d->db, 1)) || disk_base(d) || disk_read_undo(d, d->meta)) return disk_recover_failure(L);
     memcpy(previous, d->journal + 4, sizeof previous); disk_undo_key(key, d->meta);
     for (unsigned i = 0; i < d->count; i++) {
         disk_change *c = &d->changed[i];
@@ -313,17 +325,17 @@ static int disk_rewind(ledger_t *L) {
     disk_load_scalars(L, previous);
     if (disk_change_context(d, from, L->cache->tip) || disk_write_totals(L) || disk_pack_meta(L, actual) ||
         memcmp(actual, previous, sizeof previous) || state_db_blob_delete(d->db, key, sizeof key) ||
-        state_db_blob_put(d->db, "C", 1, previous, sizeof previous, 0) || disk_check_state(d, previous) || state_db_commit(d->db)) return disk_recover_failure(L);
+        state_db_blob_put(d->db, "C", 1, previous, sizeof previous, 0) || disk_check_state(d, previous) || disk_finish_step(d, limit)) return disk_recover_failure(L);
     memcpy(d->meta, previous, sizeof previous); return 0;
 }
 #if PARENT_STATE_PROFILE
 /* Apply the noncanonical suffix in forward order. Halving bounds recursion
  * by the bit width of a height even when the fork exceeds the header cache.
  * No account table or unbounded vector of ancestors is constructed. */
-static int disk_branch_append(ledger_t *L, int target, uint32_t count) {
+static int disk_branch_append(ledger_t *L, int target, uint32_t count, unsigned limit) {
     if (!count) return L->cache->tip == target ? 0 : -1;
     if (chain_interrupted()) return -1;
-    if (count == 1) return disk_append(L, target);
+    if (count == 1) return disk_append(L, target, limit);
     uint32_t tail = count / 2;
     int middle = target;
     for (uint32_t i = 0; i < tail; ++i) {
@@ -331,12 +343,12 @@ static int disk_branch_append(ledger_t *L, int target, uint32_t count) {
         if (chain_interrupted() || chain_header(middle, &e) || e.parent < 0 || e.parent >= middle) return -1;
         middle = e.parent;
     }
-    if (disk_branch_append(L, middle, count - tail)) return -1;
-    return disk_branch_append(L, target, tail);
+    if (disk_branch_append(L, middle, count - tail, limit)) return -1;
+    return disk_branch_append(L, target, tail, limit);
 }
 #endif
 
-static int disk_move(ledger_t *L, int best) {
+static int disk_move_steps(ledger_t *L, int best, unsigned limit) {
     ledger_disk *d = L->disk;
     if ((!d->loaded || d->failed) && disk_load(L)) return -1;
     if (state_db_begin(d->db, 0) || disk_base(d) || state_db_commit(d->db)) return disk_recover_failure(L);
@@ -356,23 +368,29 @@ static int disk_move(ledger_t *L, int best) {
             memcpy(expected, d->journal + 4, sizeof expected); index = (int)recovery_key_read(expected + 4);
         }
         if (state_db_commit(d->db)) return disk_recover_failure(L);
-        while (L->cache->tip != fork) if (chain_interrupted() || disk_rewind(L)) return disk_recover_failure(L);
-        if (restore_tail(L->cache)) return disk_recover_failure(L);
+        while (L->cache->tip != fork) if (chain_interrupted() || disk_rewind(L, limit)) return disk_recover_failure(L);
+        if (disk_flush_steps(d) || restore_tail(L->cache)) return disk_recover_failure(L);
     }
     if (chain_header(best, &right) || chain_header(L->cache->tip, &left)) return disk_recover_failure(L);
 #if PARENT_STATE_PROFILE
     if (right.height < left.height) return -1;
     if (best != chain_tip())
-        return disk_branch_append(L, best, right.height - left.height);
+        return disk_branch_append(L, best, right.height - left.height, limit);
 #endif
     for (uint64_t h = (uint64_t)left.height + 1; h <= right.height; h++) {
         if (chain_interrupted()) return disk_recover_failure(L);
         int index = chain_at_height((uint32_t)h);
-        if (index < 0 || disk_append(L, index)) return -1;
+        if (index < 0 || disk_append(L, index, limit)) return -1;
     }
     return L->cache->tip == best ? 0 : -1;
 }
-static int disk_sync(ledger_t *L) { return disk_move(L, chain_tip()); }
+static int disk_move(ledger_t *L, int best, unsigned limit) {
+    int result = disk_move_steps(L, best, limit);
+    if (result && !L->disk->pending) return result;
+    if (result || disk_flush_steps(L->disk)) return disk_recover_failure(L);
+    return 0;
+}
+static int disk_sync(ledger_t *L) { return disk_move(L, chain_tip(), 1); }
 
 #if PARENT_STATE_PROFILE
 /* Only for the separate validation cursor. Never call on a serving ledger. */
@@ -380,7 +398,7 @@ int ledger_disk_parent(ledger_t *cursor, int parent, uint8_t out[32]) {
     uint8_t root[32];
     uint64_t accounts;
     if (!cursor || !cursor->disk || !out || parent < 0 || parent >= chain_count() ||
-        disk_move(cursor, parent) || cursor->cache->tip != parent) return -1;
+        disk_move(cursor, parent, CONSTELLA_NETWORK == 7 ? 32 : 1) || cursor->cache->tip != parent) return -1;
     return ledger_disk_root(cursor, root, out, &accounts);
 }
 #endif

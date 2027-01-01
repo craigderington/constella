@@ -1,5 +1,11 @@
 """The v7 helper must start held even with an old persistent volume."""
+import datetime as dt
 import json
+import hashlib
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 import os
 import subprocess
 import tempfile
@@ -10,6 +16,19 @@ from test_mainnet_miner import ROOT, miner
 
 
 class JanuaryCommissioning(baseline.LinuxCommissioning):
+    def test_operator_midnight_is_independent_of_genesis(self):
+        network = self.network
+        start = dt.datetime.fromisoformat('2027-01-01T00:00:00-05:00')
+        genesis = dt.datetime.fromisoformat('2027-01-01T00:00:00+00:00')
+        self.assertTrue(miner.genesis_reached(network, genesis))
+        self.assertFalse(miner.release_time_reached(network, genesis))
+        self.assertFalse(miner.release_time_reached(network, start - dt.timedelta(microseconds=1)))
+        self.assertTrue(miner.release_time_reached(network, start))
+        self.assertTrue(miner.release_time_reached(network, start.astimezone(dt.timezone.utc)))
+        self.assertFalse(miner.release_time_reached(network, start.replace(tzinfo=None)))
+        self.assertFalse(miner.release_time_reached({}, start))
+        self.assertFalse(miner.release_time_reached(dict(genesis_time=int(start.timestamp()) + 1), start))
+
     @classmethod
     def setUpClass(cls):
         cls.network = json.loads((ROOT / 'release/mainnet-v7.json').read_text())
@@ -23,9 +42,20 @@ class JanuaryCommissioning(baseline.LinuxCommissioning):
 
     def pair(self):
         node, helper = super().pair()
+        node['Config']['Labels'].update({'org.constella.chain': self.network['chain_id'],
+                                         'org.constella.profile': 'mainnet-v7',
+                                         'org.constella.role': 'miner',
+                                         'org.constella.release-approved': 'true'})
         helper['State']['Health'] = {'Status': 'healthy'}
         helper['Config']['Entrypoint'] = self.config['services']['temperature']['entrypoint']
         return node, helper
+
+    def test_missing_release_labels_reject_mining(self):
+        for label in ('role', 'profile', 'chain', 'release-approved'):
+            node, helper = self.pair()
+            del node['Config']['Labels']['org.constella.' + label]
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                miner.check_commissioning(self.config, self.network, node, helper)
 
     def test_helper_must_be_healthy_and_run_reviewed_entrypoint(self):
         for change in ('unhealthy', 'wrong_entrypoint'):
@@ -85,7 +115,6 @@ class JanuaryCommissioning(baseline.LinuxCommissioning):
                 miner.qualified_pair(packet, host, node, helper)
 
     def test_checkpoint_client_must_match_before_execution(self):
-        import hashlib
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'client'
             path.write_text("""#!/bin/sh
@@ -106,3 +135,122 @@ echo '{"height":0,"height":1}'
                 miner.read_checkpoint(path, digest, 'c'*64)
             with self.assertRaisesRegex(ValueError, 'duplicate'):
                 miner.read_checkpoint(path, hashlib.sha256(path.read_bytes()).hexdigest(), 'c'*64)
+
+
+class SignedWindow(unittest.TestCase):
+    """Simulated inputs only. Do not load a key, run Docker, or create an alias."""
+
+    def setUp(self):
+        self.floor = miner.MINING_NOT_BEFORE_UTC
+        self.now = dt.datetime.fromtimestamp(self.floor, dt.timezone.utc)
+        self.manifest = b'synthetic verifier input'
+        self.network = dict(genesis_time=miner.LAUNCH_TARGET_UTC)
+        self.args = SimpleNamespace(packet_dir=Path('example-packet'), records=Path('example-records'),
+                                    allowed_signers=Path('independent-public-list'))
+        self.decision = dict(manifest_sha256=hashlib.sha256(self.manifest).hexdigest(),
+                             decided_utc='2027-01-01T04:00:00Z', window_start_utc='2027-01-01T04:45:00Z',
+                             window_end_utc='2027-01-01T05:01:00Z')
+
+    def verify(self, decision, when=None, error=None, blocked=False):
+        # Keep verification mocked at its public boundary. No change to the
+        # real manifest pin, launch hold, approved state, keys or reports.
+        with patch.object(sys, 'path', [str(ROOT / 'tools'), *sys.path]):
+            import mainnet_packet as packet
+            import mainnet_release_check as check
+
+            def assessment(network, roadmap, sources, blockers, *, decision_verified):
+                self.assertTrue(decision_verified)
+                if blocked:
+                    blockers.append('M7 pending')
+
+            with (patch.object(packet, 'inspect', return_value={}),
+                  patch.object(packet, 'verify_decision', return_value=decision, side_effect=error) as verify,
+                  patch.object(check, 'assess', side_effect=assessment),
+                  patch.object(check, 'profiles', return_value={}),
+                  patch.object(miner, 'dt') as clock):
+                clock.datetime.now.return_value = when or self.now
+                result = miner.release_window(self.args, self.network, self.manifest)
+                verify.assert_called_once()
+                return result
+
+    def test_signed_times_and_operating_floor(self):
+        record, start, end = self.verify(self.decision)
+        self.assertIs(record, self.decision)
+        self.assertEqual((start, end), (self.floor, self.floor + 60))
+        miner.require_window(start, end, self.now)
+        miner.require_window(start, end, self.now + dt.timedelta(seconds=59, microseconds=999999))
+        for clock in (self.now.replace(tzinfo=None), self.now - dt.timedelta(microseconds=1),
+                      self.now + dt.timedelta(seconds=60), self.now + dt.timedelta(hours=1)):
+            with self.subTest(clock=clock), self.assertRaisesRegex(ValueError, 'window'):
+                miner.require_window(start, end, clock)
+
+    def test_later_start_decision_and_fractional_bounds_round_inward(self):
+        for key in ('window_start_utc', 'decided_utc'):
+            record = self.decision | {key: '2027-01-01T05:00:02.100Z',
+                                      'window_end_utc': '2027-01-01T05:00:06.900Z'}
+            with self.assertRaisesRegex(ValueError, 'window'):
+                self.verify(record, self.now + dt.timedelta(seconds=2, microseconds=990000))
+            self.assertEqual(self.verify(record, self.now + dt.timedelta(seconds=3))[1:],
+                             (self.floor + 3, self.floor + 6))
+            with self.assertRaisesRegex(ValueError, 'window'):
+                self.verify(record, self.now + dt.timedelta(seconds=6))
+
+    def test_refuse_invalid_binding_and_closed_windows(self):
+        for decision in (None, self.decision | dict(manifest_sha256='0'*64),
+                         self.decision | dict(window_end_utc='2027-01-01T05:00:00Z'),
+                         self.decision | dict(window_start_utc='2027-01-01T05:05:00Z'),
+                         self.decision | dict(window_start_utc='2027-01-01T05:00:00.0000001Z'),
+                         self.decision | dict(window_end_utc='2027-01-01T05:00:00')):
+            with self.subTest(decision=decision), self.assertRaises(ValueError):
+                self.verify(decision)
+        with self.assertRaisesRegex(ValueError, 'signature'):
+            self.verify(None, error=ValueError('invalid operator signature'))
+        with self.assertRaisesRegex(ValueError, 'M7'):
+            self.verify(self.decision, blocked=True)
+
+    def test_real_verifier_rejects_unqualified_packet_before_signature(self):
+        with patch.object(sys, 'path', [str(ROOT / 'tools'), *sys.path]):
+            import mainnet_packet as packet
+            with (patch.object(packet, 'inspect', return_value={}),
+                  patch.object(packet, 'signed_decision', side_effect=AssertionError('unexpected signature')),
+                  self.assertRaisesRegex(ValueError, 'provenance')):
+                miner.release_window(self.args, self.network, self.manifest)
+
+    def test_missing_inputs_and_packet_supplied_trust_refused(self):
+        for name in vars(self.args):
+            with self.subTest(name=name), patch.object(self.args, name, None), self.assertRaises(ValueError):
+                miner.release_window(self.args, self.network, self.manifest)
+        self.args.allowed_signers = self.args.packet_dir / 'signers'
+        with self.assertRaisesRegex(ValueError, 'signer trust'):
+            miner.release_window(self.args, self.network, self.manifest)
+
+    def test_helper_rechecks_clock_even_if_host_preflight_passed(self):
+        start, end = self.floor, self.floor + 5
+        miner.require_window(start, end, self.now)
+        # Execute only the numeric guard and a marker using shell builtins.
+        script = 'date() { echo "$fake"; }; ' + miner.helper_time_guard(start, end) + 'echo marker'
+        for reading, expected in [(start - 1, False), (start, True), (end - 1, True), (end, False),
+                                  (end + 1, False), ('missing', False), ('', False)]:
+            with self.subTest(reading=reading):
+                result = subprocess.run(['/bin/sh', '-eu', '-c', script], env={'fake':str(reading)},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected)
+                self.assertEqual(result.stdout.strip(), 'marker' if expected else '')
+
+    def test_emergency_hold_never_requests_a_decision(self):
+        for project, name in [(miner.REVIEW_PROJECT, 'mainnet-v7'), (miner.PROJECT, 'mainnet-candidate')]:
+            image = 'sha256:' + 'a'*64
+            args = ['miner', 'hold', '--manifest', str(ROOT / 'release' / (name + '.json')),
+                    '--env-file', '/nonexistent', '--expected-image', image]
+            config = dict(services=dict(node={}, temperature={}))
+            node = dict(Image=image, State=dict(Running=True, OOMKilled=False),
+                        Config=dict(Labels={'com.docker.compose.project': project},
+                                    Env=['CONSTELLA_MINE=1', 'CONSTELLA_ADDR='+'a'*64,
+                                         'CONSTELLA_TEMP_FILE=/thermal/mining_cpu_millidegrees']))
+            with (self.subTest(project=project), patch.object(sys, 'argv', args),
+                  patch.object(miner, 'release_window', side_effect=AssertionError('unexpected release')),
+                  patch.object(subprocess, 'check_output',
+                               side_effect=[json.dumps(config), 'node', json.dumps([node]), '']) as mock,
+                  patch('builtins.print')):
+                miner.main()
+                self.assertEqual(mock.call_args.args[0][-3:], ['rm','-f','/thermal/mining_cpu_millidegrees'])

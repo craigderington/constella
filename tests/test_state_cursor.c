@@ -5,6 +5,11 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
+#if CONSTELLA_NETWORK == 7
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #ifdef NDEBUG
 #error "cursor checks require assertions"
@@ -87,6 +92,36 @@ static void reopen(const char *path) {
     assert(!chain_init(path, NULL));
 }
 
+#if CONSTELLA_NETWORK == 7
+/* Kill a separate writer between steps. The parent owns no open database
+ * handles across fork and revalidates the last committed group by full replay. */
+static int crash_tip;
+static int crash_during_move(void) {
+    if (ledger_tip(&validation_cursor) == crash_tip) raise(SIGKILL);
+    return 0;
+}
+static void crash_and_reopen(const char *path, int target, int at, int expected) {
+    int canonical = chain_tip(), status;
+    recovery_close();
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        uint8_t root[32];
+        assert(!chain_init(path, NULL));
+        crash_tip = at;
+        chain_set_interrupt(crash_during_move);
+        (void)ledger_disk_parent(&validation_cursor, target, root);
+        _exit(1);
+    }
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    assert(!chain_init(path, NULL));
+    assert(ledger_tip(&validation_cursor) == expected && chain_tip() == canonical);
+    compare(expected);
+    printf("v7 forced exit at %d, recovered cursor %d, canonical %d\n", at, expected, canonical);
+}
+#endif
+
 int main(int argc, char **argv) {
 #if CONSTELLA_NETWORK == 6
     assert(argc == 3);
@@ -135,6 +170,17 @@ int main(int argc, char **argv) {
     int prefix = ledger_tip(&validation_cursor);
     assert(prefix == interrupted_at && chain_tip() == original);
     compare(prefix);
+#if CONSTELLA_NETWORK == 7
+    /* One and 31 uncommitted steps in each direction, then a complete
+     * group plus a partial group. The fork point is 257 on both paths. */
+    crash_and_reopen(deep, side, 800, 801);
+    crash_and_reopen(deep, side, 770, 801);
+    crash_and_reopen(deep, side, 768, 769);
+    crash_and_reopen(deep, side, 1026, 257);
+    crash_and_reopen(deep, side, 1056, 257);
+    crash_and_reopen(deep, side, 1100, 1089);
+    crash_and_reopen(deep, side, 1664, 1633);
+#endif
     compare(side);
     assert(chain_tip() == original);
     for (int i = 0; i < 129; ++i) side = synthetic(side, 2, i == 128);

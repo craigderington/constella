@@ -8,9 +8,14 @@ import json
 from pathlib import Path
 import re
 import struct
+import sys
+import tarfile
 
+PENDING_POLICY = 'Requalify the changed or missing storage policy against the final release decision.'
+PENDING_PACKET = 'Service, wallet, image and kit qualification outstanding. Supply the authenticated packet and records.'
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)
+OPERATOR_START = dt.datetime(2027, 1, 1, 5, tzinfo=dt.timezone.utc)
 REVIEW = Path('release/local/mainnet-cutover-20261129/release-review')
 QA = Path('release/local/mainnet-prep-20261223/jan01-utc-qa/qa-only.json')
 # Local provenance anchors from the December queue and QA checksum lists.
@@ -19,13 +24,17 @@ QA_SUM = 'f66ff320cbe5dd695fe8f9850ea2a71e4e0f1093a5bc495d5b51814eb955fbfc'
 IDENTITY = ('genesis_time', 'chain_id', 'genesis_id', 'network_frozen', 'mainnet_approved')
 
 
-def read(path):
+def parse_json(data):
     def unique(items):
         data = dict(items)
         if len(data) != len(items):
             raise ValueError('duplicate JSON keys')
         return data
-    return json.loads(path.read_text(), object_pairs_hook=unique)
+    return json.loads(data, object_pairs_hook=unique)
+
+
+def read(path):
+    return parse_json(path.read_bytes())
 
 
 def verify(path, expected):
@@ -186,7 +195,7 @@ def profiles(root, *, current=False):
     }
 
 
-def assess(candidate, roadmap, sources, blockers):
+def assess(candidate, roadmap, sources, blockers, *, decision_verified=False):
     requirements = roadmap['cutover_requirements']
     target = int(TARGET.timestamp())
     if (requirements.get('activation') != 'network_wide_earliest_start' or
@@ -251,8 +260,8 @@ def assess(candidate, roadmap, sources, blockers):
             blockers.append(name + ' lacks freeze or approval.')
     if roadmap.get('mainnet_policy') == 'queued_pending_storage_architecture_and_new_release_review':
         blockers.append('Storage policy keeps mainnet queued.')
-    else:
-        blockers.append('Requalify the changed or missing storage policy against the final release decision.')
+    elif not (v7 and decision_verified):
+        blockers.append(PENDING_POLICY)
     stages = {}
     for number in range(6, 9):
         statuses = [m['status'] for m in roadmap['milestones'] if type(m['id']) is int and m['id'] == number]
@@ -269,19 +278,23 @@ def activation_evidence(root, sources):
     checks = re.findall(r"network\.get\('genesis_time'\)\s*==\s*LAUNCH_TARGET_UTC\b", source)
     if len(targets) != 1 or len(checks) != 1:
         raise ValueError('requalify missing or ambiguous miner launch target')
-    times = {'operator_target': int(TARGET.timestamp()), 'miner_target': int(targets[0])}
+    floors = re.findall(r'^MINING_NOT_BEFORE_UTC\s*=\s*(\d+)\s*(?:#.*)?$', source, re.MULTILINE)
+    if floors != [str(int(OPERATOR_START.timestamp()))]:
+        raise ValueError('missing, ambiguous or incorrect miner operating window')
+    times = {'protocol_target': int(TARGET.timestamp()), 'miner_target': int(targets[0])}
     for name in ('node', 'explorer', 'miner'):
         if name not in sources:
             continue
         times[name + '_profile'] = sources[name]['genesis_time']
     return {
+        'mining_not_before_utc': OPERATOR_START.isoformat(),
         'times_utc': {k: dt.datetime.fromtimestamp(v, dt.timezone.utc).isoformat() for k, v in times.items()},
         'miner_time_checks_compatible': times['miner_target'] == times.get('miner_profile', times['miner_target']),
         'matches_target': len(set(times.values())) == 1,
     }
 
 
-def report(root=ROOT, *, current=True):
+def report(root=ROOT, *, current=True, packet_dir=None, records=None, allowed_signers=None):
     blockers = []
     result = {'target_utc': TARGET.strftime('%Y-%m-%dT%H:%M:%SZ'), 'blockers': blockers}
     for key, check in [('review', retained_review), ('qa', rehearsal), ('profiles', lambda r: profiles(r, current=current))]:
@@ -307,7 +320,35 @@ def report(root=ROOT, *, current=True):
         roadmap = read(root / 'release/storage-roadmap.json')
         result['requirements'] = roadmap['cutover_requirements']
         result['candidate'] = {k: candidate[k] for k in (*IDENTITY, 'status', 'bootstrap')}
-        result['milestones'] = assess(candidate, roadmap, result.get('profiles', {}), blockers)
+        verified = False
+        if packet_dir is not None or records is not None or allowed_signers is not None:
+            if __package__:
+                from . import mainnet_packet as packet
+            else:
+                # Python -I excludes the directory of the script from sys.path.
+                sys.path.insert(0, str(ROOT / 'tools'))
+                import mainnet_packet as packet
+            try:
+                if not current or packet_dir is None:
+                    raise ValueError('expected a v7 packet directory')
+                result['packet'] = packet.inspect(packet_dir, candidate, root)
+                if records is not None:
+                    result['records'] = packet.record_status(records, candidate, result['packet']['packet_sha256'],
+                                                             dt.datetime.now(dt.timezone.utc))
+                if allowed_signers is not None:
+                    if records is None:
+                        raise ValueError('provide the records alongside the independent public signer list')
+                    if allowed_signers.resolve().is_relative_to(packet_dir.resolve()):
+                        raise ValueError('signer trust cannot come from the packet')
+                    packet.verify_decision(root, candidate, roadmap, result['packet'], records,
+                                           allowed_signers, dt.datetime.now(dt.timezone.utc))
+                    verified = True
+            except (ValueError, OSError, AttributeError, KeyError, TypeError, OverflowError,
+                    IndexError, EOFError, tarfile.TarError) as exc:
+                blockers.append(f'Packet or decision verification failed ({exc})')
+            result['decision_consistent'] = verified
+        result['milestones'] = assess(candidate, roadmap, result.get('profiles', {}), blockers,
+                                      decision_verified=verified)
         if current:
             # Source agreement is only one part of qualification. Never infer
             # service eligibility or a release pin from a set of manifest flags.
@@ -316,8 +357,8 @@ def report(root=ROOT, *, current=True):
             digest = hashlib.sha256((root / path).read_bytes()).hexdigest()
             if pins not in ([repr(digest)], ['"' + digest + '"']):
                 blockers.append('Miner has no independently qualified release manifest pin.')
-            if candidate.get('status') == 'review' or 'mainnet-v7 review build' in (root / 'src/main.c').read_text():
-                blockers.append('Review builds only. Service, wallet, image and kit qualification outstanding.')
+            if not verified:
+                blockers.append(PENDING_PACKET)
         for key, description in (('qa', 'QA-only'), ('review', 'historical review')):
             if any(candidate[field] == result.get(key, {}).get(field) for field in ('chain_id', 'genesis_id')):
                 blockers.append(f'Candidate still uses the {description} identity.')
@@ -330,6 +371,11 @@ def report(root=ROOT, *, current=True):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--historical-v5', action='store_true', help='inspect the retained November profile')
-    result = report(current=not parser.parse_args().historical_v5)
+    parser.add_argument('--packet-dir', type=Path, help='inspect the unpacked kit without running its contents')
+    parser.add_argument('--records', type=Path, help='private directory with decision and all six original reports and indexes')
+    parser.add_argument('--allowed-signers', type=Path, help='independent OpenSSH public signer list for Craig')
+    args = parser.parse_args()
+    result = report(current=not args.historical_v5, packet_dir=args.packet_dir,
+                    records=args.records, allowed_signers=args.allowed_signers)
     print(json.dumps(result, indent=2))
     raise SystemExit(1 if result['blockers'] else 0)

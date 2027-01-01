@@ -22,7 +22,7 @@ MAINNET_DOCS = (
     'mainnet-fleet-readiness.md', 'mainnet-web-readiness.md', 'mainnet-stats-readiness.md',
     'mainnet-dec27-validation.md', 'mainnet-evidence-reuse.md', 'ten-year-storage.md',
     'state-v6-development.md', '500k-recovery-qualification.md',
-    'mainnet-review-2026-12-28.md', 'mainnet-v7-review.md', 'mainnet-network-handoff.md',
+    'mainnet-review-2026-12-28.md', 'mainnet-v7-review.md', 'mainnet-network-handoff.md', 'mainnet-packet-check.md',
     'authenticated-sql-integration.md', 'catasterism-observatory.md',
     'disk-ledger-integration.md', 'economic-growth-qualification.md',
     'observatory-node.md', 'recovery-qualification.md', 'recovery.md',
@@ -50,6 +50,7 @@ def operator_files():
             ['docs/' + name for name in MAINNET_DOCS] +
             ['release/storage-roadmap.json', 'release/mainnet-candidate.json', 'release/mainnet-v7.json',
              'tools/mainnet-miner.py', 'tools/mainnet_evidence.py', 'tools/mainnet_release_check.py',
+             'tools/mainnet_packet.py', 'tools/mainnet_assembly.py', 'tools/mainnet_images.py',
              'deploy/public-testnet/Dockerfile.temperature',
              'deploy/public-testnet/temperature.sh'])
 
@@ -68,7 +69,7 @@ def source_archive(out):
     spec.loader.exec_module(module)
     additional = ['docs/node-operator.md', 'tests/test_review_v7.c', 'tests/check_review_v7.py',
                   'tests/review_relay.sh', 'tests/review_relay.c', 'tests/test_mainnet_evidence.py',
-                  'tests/test_mainnet_v7_miner.py', 'tests/review_checkpoint.sh',
+                  'tests/test_mainnet_v7_miner.py', 'tests/test_mainnet_packet.py', 'tests/test_mainnet_assembly.py', 'tests/review_checkpoint.sh',
                   'tests/test_mainnet_commission.py', 'tests/test_mainnet_site.py',
                   'tools/prepare_mainnet_site.py']
     files = sorted({n for n in module.source_files() if not n.startswith('deploy/mainnet/')}

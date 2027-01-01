@@ -219,7 +219,7 @@ static void write_faults(void) {
                 assert(!result && ledger_tip(&ledger) == target);
                 /* Rewind for the next fault position without changing chain
                  * history; test-only direct disk rewind is authenticated. */
-                assert(!disk_rewind(&ledger) && !restore_tail(ledger.cache));
+                assert(!disk_rewind(&ledger, 1) && !restore_tail(ledger.cache));
             }
         }
         fail_commit = 1; assert(ledger_sync(&ledger) == -1 && ledger_tip(&ledger) == base);

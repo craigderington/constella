@@ -97,6 +97,7 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(set(profiles), {'node', 'miner', 'explorer', 'wallet'})
         self.assertNotIn('disagrees', self.assess(profiles))
         dates = check.activation_evidence(check.ROOT, profiles)
+        self.assertEqual(dates['mining_not_before_utc'], '2027-01-01T05:00:00+00:00')
         self.assertTrue(dates['miner_time_checks_compatible'])
         self.assertTrue(dates['matches_target'])
         self.assertEqual(set(dates['times_utc'].values()), {check.TARGET.isoformat()})
@@ -124,6 +125,12 @@ class ReleaseCheck(unittest.TestCase):
             (root / 'tools/mainnet-miner.py').write_text(source + '\nLAUNCH_TARGET_UTC = 1\n')
             with self.assertRaisesRegex(ValueError, 'ambiguous'):
                 check.activation_evidence(root, check.profiles(check.ROOT))
+            for changed in (source.replace('1798779600', '1798761600'),
+                            source.replace('MINING_NOT_BEFORE_UTC', 'DISABLED'),
+                            source + '\nMINING_NOT_BEFORE_UTC = 1798779600\n'):
+                (root / 'tools/mainnet-miner.py').write_text(changed)
+                with self.assertRaisesRegex(ValueError, 'operating window'):
+                    check.activation_evidence(root, check.profiles(check.ROOT))
 
     def test_freeze_and_approval_require_boolean_values(self):
         self.candidate.update(network_frozen=1, mainnet_approved=True)

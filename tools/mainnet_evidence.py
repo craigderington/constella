@@ -12,7 +12,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mainnet_release_check import ROOT, read, bootstrap_hosts
+from mainnet_release_check import ROOT, read, bootstrap_hosts, parse_json
 
 # Empty entries explicitly mean unknown. This is an index into actual reports.
 FIELDS = {
@@ -130,6 +130,19 @@ def validate(name, record, candidate, packet, now):
         require(all(record[k] is True for k in FIELDS[name].split()), 'packet review incomplete')
 
 
+def check_record(directory, name, candidate, packet, now, *, expected=None):
+    file = directory / (name + '.json')
+    report = directory / (name + '.report')
+    require(file.is_file() and not file.is_symlink() and file.stat().st_size < 65536, 'missing or unsafe record')
+    data = file.read_bytes()
+    if expected is not None:
+        require(hashlib.sha256(data).hexdigest() == expected, 'changed operator record: ' + name)
+    record = parse_json(data)
+    validate(name, record, candidate, packet, now)
+    require(report.is_file() and not report.is_symlink() and report.stat().st_size > 0 and
+            digest(report) == record['report_sha256'], 'missing or different original report')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('init', 'check'))
@@ -150,13 +163,7 @@ def main():
     failed = False
     for name in FIELDS:
         try:
-            file = args.directory / (name + '.json')
-            report = args.directory / (name + '.report')
-            require(file.is_file() and not file.is_symlink() and file.stat().st_size < 65536, 'missing or unsafe record')
-            record = read(file)
-            validate(name, record, candidate, args.packet_sha256, now)
-            require(report.is_file() and not report.is_symlink() and report.stat().st_size > 0 and
-                    digest(report) == record['report_sha256'], 'missing or different original report')
+            check_record(args.directory, name, candidate, args.packet_sha256, now)
             print(name, 'consistent, verify source and scope manually')
         except (TypeError, ValueError, AttributeError, OSError, KeyError, OverflowError) as exc:
             failed = True
