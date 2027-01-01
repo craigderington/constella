@@ -21,12 +21,24 @@ ROLES = {'validator': ('v7-node', 'constella'), 'miner': ('v7-miner', 'constella
 ARCHES = {'amd64': 62, 'arm64': 183}
 POLICY = 'approved_for_reviewed_mainnet_packet'
 SOURCE_CHECKS = (
-    'Makefile', 'src/network_mainnet_v7.h', 'src/params.h', 'src/main.c',
+    'Makefile', 'src/version.h', 'src/network_mainnet_v7.h', 'src/params.h', 'src/main.c',
     'src/ledger_disk.inc', 'src/chain.c', 'explorer/internal/proto/network_mainnet_v7.go',
     'explorer/internal/proto/proto.go', 'wallet/src/model.rs', 'tools/mainnet-miner.py',
     'release/mainnet-v7.json', 'release/storage-roadmap.json', 'deploy/mainnet/compose.yml',
     'deploy/mainnet/compose.stats.yml', 'deploy/mainnet/compose.v7.yml',
 )
+
+
+def service_version(root):
+    """The v5 testnet packaging tools own release/VERSION."""
+    header = (root / 'src/version.h').read_text()
+    definitions = re.findall(r'^[ \t]*#[ \t]*define[ \t]+CONSTELLA_V7_VERSION\b(.*)$',
+                             header, re.MULTILINE)
+    require(len(definitions) == 1, 'missing or ambiguous v7 version')
+    match = re.fullmatch(r'"([1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"',
+                         definitions[0].strip())
+    require(match, 'invalid v7 service release version')
+    return match[1]
 
 
 def source_differences(archive, root):
@@ -71,9 +83,10 @@ def inventory(directory):
     return digest(sums), expected
 
 
-def image_metadata(path, arch, info):
+def image_metadata(path, arch, info, *, expected_version=None):
     """Follow each exact OCI image ID to the role config and executable bytes."""
-    with tarfile.open(path, 'r:') as archive:
+    source = {'fileobj': path} if isinstance(path, io.BytesIO) else {'name': path}
+    with tarfile.open(mode='r:', **source) as archive:
         members = {}
         for entry in archive:
             require(entry.name not in members and (entry.isfile() or entry.isdir()), 'unsafe image archive')
@@ -114,6 +127,10 @@ def image_metadata(path, arch, info):
                     labels['org.constella.role'] == role and
                     labels['org.constella.chain'] == info['network']['chain_id'] and
                     labels['org.opencontainers.image.revision'] == info['revision'], 'service descriptor mismatch')
+            if expected_version is not None:
+                require(labels.get('org.opencontainers.image.version') == expected_version and
+                        labels.get('org.constella.build-source-sha256') == info['build_source_sha256'],
+                        'service version or source mismatch')
             if role == 'validator':
                 require([v for v in cfg['Env'] if v.startswith('CONSTELLA_MINE=')] == ['CONSTELLA_MINE=0'],
                         'validator must default to mining off')
@@ -220,7 +237,11 @@ def inspect(directory, candidate, root):
                 header = stream.read(20)
             require(header[:6] == b'\x7fELF\x02\x01' and int.from_bytes(header[18:], 'little') == machine,
                     'wrong native architecture: ' + binary)
-        images = image_metadata(base / 'images.tar', arch, info)
+        if not held:
+            require(info.get('build_source_sha256') == files['build-source.tar.gz'],
+                    'kit build source mismatch')
+        images = image_metadata(base / 'images.tar', arch, info,
+                                expected_version=None if held else service_version(root))
         for role, image in images.items():
             require((base / (role + '.id')).read_text().strip() == image['id'], 'image ID mismatch')
         builds[arch] = dict(images=images, approved=info['mainnet_approved'], purpose=info['purpose'],

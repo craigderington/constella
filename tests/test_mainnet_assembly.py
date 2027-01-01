@@ -24,6 +24,7 @@ class Assembly(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text('fixture')
         sources = dict.fromkeys(a.BUILD_INPUTS, b'fixture')
+        sources['src/version.h'] = b'#define CONSTELLA_V7_VERSION "1.0.0"\n'
         sources['release/mainnet-v7.json'] = json.dumps(dict(
             status='approved', launch_hold=False, mainnet_approved=True, network_frozen=True)).encode()
         sources['release/storage-roadmap.json'] = json.dumps(dict(mainnet_policy=a.packet.POLICY)).encode()
@@ -124,6 +125,7 @@ class Assembly(unittest.TestCase):
                     (base / binary).write_bytes(b'\x7fELF\x02\x01' + bytes(12) + machine.to_bytes(2, 'little'))
                     files[binary] = a.packet.digest(base / binary)
                 (base / 'candidate.json').write_text(json.dumps(dict(architecture=arch, files=files,
+                    build_source_sha256=a.packet.digest(self.build),
                     revision='1'*40, network=candidate, mainnet_approved=not held, purpose='fixture')))
             if held:
                 (self.stage / 'build-source.tar.gz').unlink()
@@ -186,8 +188,14 @@ class Assembly(unittest.TestCase):
             a.collect(self.stage)
 
     def test_held_and_incomplete_inputs_leave_nothing(self):
+        name = 'release/mainnet-v7.json'
+        manifest = self.root / name
+        held = dict(json.loads(self.sources[name]), launch_hold=True)
+        manifest.write_text(json.dumps(held))
         with self.assertRaisesRegex(ValueError, 'held or unapproved'):
-            a.prepare(self.stage, self.build, self.out)
+            a.prepare(self.stage, self.build, self.out, self.root)
+        self.assertFalse(self.out.exists())
+        manifest.write_bytes(self.sources[name])
         with self.assertRaises((ValueError, KeyError)):
             a.prepare(self.stage, self.build, self.out, self.root)
         self.assertFalse(self.out.exists())

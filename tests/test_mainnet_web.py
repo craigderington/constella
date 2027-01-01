@@ -63,6 +63,7 @@ class Web(unittest.TestCase):
     def test_packet_modes_do_not_overlap(self):
         packet = json.loads((ROOT / "release/mainnet-v7.json").read_text())
         expected = packet["chain_id"], packet["genesis_id"]
+        packet.update(network_frozen=False, mainnet_approved=False, status="review", launch_hold=True)
         with self.assertRaises(ValueError):
             web.identity(packet, False, True)
         packet.update(network_frozen=True, mainnet_approved=True, status="approved", launch_hold=False)

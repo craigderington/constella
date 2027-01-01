@@ -108,7 +108,8 @@ def release_checks(network, version, mode, expected):
         require(network['launch_hold'] is True and network['mainnet_approved'] is False,
                 'review requires held manifest')
         return
-    require(version != '0.1.0-rc.1', 'development version cannot produce release images')
+    require(re.fullmatch(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', version),
+            'development version cannot produce release images')
     if mode == 'build':
         require(re.fullmatch('[a-f0-9]{64}', expected or ''), 'independent build plan digest required')
         require(network['status']=='approved' and network['launch_hold'] is False and
@@ -123,7 +124,7 @@ def release_checks(network, version, mode, expected):
 
 def prepare(args):
     network = check.read(ROOT/'release/mainnet-v7.json')
-    version = (ROOT/'release/VERSION').read_text().strip()
+    version = packet.service_version(ROOT)
     release_checks(network, version, args.mode, args.plan_sha256)
     source = packet.digest(args.build_source)
     require(re.fullmatch('[a-f0-9]{40}', args.revision), 'invalid build revision')
@@ -134,7 +135,7 @@ def prepare(args):
         from importlib import import_module
         assembly = import_module('.mainnet_assembly', __package__) if __package__ else import_module('mainnet_assembly')
         index = assembly.source_index(args.build_source)
-        required = {'release/VERSION', 'src/version.h', 'tools/mainnet_images.py'}
+        required = {'src/version.h', 'tools/mainnet_images.py', 'tools/mainnet_packet.py'}
         require(required <= index.keys(), 'missing build version or producer')
         git = subprocess.check_output(['git','ls-tree','-rz',args.revision], cwd=ROOT)
         tracked = {}
@@ -183,12 +184,22 @@ def prepare(args):
         kits.mkdir()
         for arch, machine in packet.ARCHES.items():
             files = native(getattr(args,arch),machine)
+            # Reject stale binaries before even calculating planned release IDs.
+            # The actual --version and startup checks still run in isolation.
+            for binary, _ in packet.ROLES.values():
+                require(b'\0'+version.encode()+b'\0' in files[binary],
+                        'missing v7 version marker in '+arch+'/'+binary)
             roles, raw = images(arch,files,notices,labels)
             record = dict(binaries={n:sha(data) for n,data in files.items()},
                           images=roles, archive_sha256=sha(raw),
                           dependencies_sha256=packet.digest(legal/'rust-dependencies.json'))
             plan['architectures'][arch] = record
             if args.mode == 'plan':
+                # Verify the exact planned OCI descriptors and layer contents
+                # without exporting images before production approval.
+                info = dict(revision=args.revision, network=network, images=roles,
+                            files=record['binaries'], build_source_sha256=source)
+                packet.image_metadata(io.BytesIO(raw), arch, info, expected_version=version)
                 continue  # Only IDs and digests leave memory.
             target = kits/(arch+'-review')
             shutil.copytree(legal,target)
@@ -204,7 +215,7 @@ def prepare(args):
                        purpose='mainnet-v7' if approved else 'isolated integration tests',
                        files={p.relative_to(target).as_posix():packet.digest(p)
                               for p in sorted(target.rglob('*')) if p.is_file()})
-            packet.image_metadata(target/'images.tar', arch, kit)
+            packet.image_metadata(target/'images.tar', arch, kit, expected_version=version)
             (target/'candidate.json').write_bytes(encode(kit)+b'\n')
         report = encode(plan)+b'\n'
         if args.mode=='build':

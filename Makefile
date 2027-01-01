@@ -436,6 +436,7 @@ review-relay-fixture:
 
 # Explicit January candidates. Default profile 7 builds remain inspection-only.
 V7_OUT ?= release/local/v7-service
+V7_VERSION = $(shell sed -n 's/^\#define CONSTELLA_V7_VERSION "\([^"]*\)"$$/\1/p' src/version.h)
 V7_FLAGS = -DCONSTELLA_NETWORK=7 -DCONSTELLA_RECOVERY=1 -DCONSTELLA_STATE_LEDGER=1 -DCONSTELLA_V7_SERVICE=1 -Isrc
 .PHONY: v7-services v7-node v7-miner v7-explorer v7-checkpoint v7-wallet
 v7-services: v7-node v7-miner v7-explorer v7-checkpoint
@@ -448,8 +449,9 @@ v7-checkpoint:
 	$(CC) $(CFLAGS) -DCONSTELLA_NETWORK=7 -Isrc -o "$(V7_OUT)/$@" $(CORE) src/state_tree.c src/state_commitment.c deploy/monitoring/checkpoint_client.c $(LDFLAGS)
 
 v7-explorer:
+	@test -n "$(V7_VERSION)"
 	mkdir -p "$(V7_OUT)"
-	cd explorer && CGO_ENABLED=0 go build -buildvcs=false -trimpath -mod=vendor -tags protocolv7,servicev7 -ldflags="-s -w" -o "$(abspath $(V7_OUT))/$@" ./cmd/explorer
+	cd explorer && CGO_ENABLED=0 go build -buildvcs=false -trimpath -mod=vendor -tags protocolv7,servicev7 -ldflags="-s -w -X main.version=$(V7_VERSION)" -o "$(abspath $(V7_OUT))/$@" ./cmd/explorer
 
 V7_CARGO_DIR = $(abspath $(V7_OUT))/cargo
 v7-wallet:

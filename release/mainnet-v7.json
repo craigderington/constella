@@ -1,8 +1,8 @@
 {
   "network": "mainnet-v7",
-  "status": "review",
-  "launch_hold": true,
-  "network_frozen": false,
+  "status": "approved",
+  "launch_hold": false,
+  "network_frozen": true,
   "mainnet_approved": true,
   "independently_audited": false,
   "c_profile": 7,
@@ -23,14 +23,30 @@
   "share_size": 156,
   "chain_file": "shares.mainnet-v7",
   "p2p_port": 7045,
-  "bootstrap": ["explorer.catasterism.xyz:7045"],
+  "bootstrap": [
+    "explorer.catasterism.xyz:7045",
+    "relay2.catasterism.xyz:7045"
+  ],
   "explorer": "https://explorer.catasterism.xyz",
   "first_miner": "TON618",
   "first_miner_public_relay": false,
-  "first_miner_payout": null,
+  "first_miner_payout": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f",
   "limitations": [
-    "Offline review only. Node and Explorer refuse service. The wallet supports public fixtures only.",
-    "Independent relay reachability, commissioning, production storage qualification and release review remain outstanding.",
+    "Craig authorized this deployment directly on January 1, 2027. The network parameters are pinned to the exact release bytes.",
+    "No independent release audit or signed Craig packet is claimed. M7 and M8 remain open. Long-term storage, full restore and offline payout recovery are unverified.",
     "No test history, keys, balances or receipts transfer to this network."
-  ]
+  ],
+  "qualified_miners": {
+    "TON618": {
+      "node_image": "sha256:1f906bfe850f7de65a94c3f3155ed26fd0e472f47ee85080acd325689aa63e33",
+      "checkpoint_sha256": "f386f4b6b6caf05cdcae5f9ee45a20461221fa9f3b6532ea877142921bae2021",
+      "sensor_name": "coretemp",
+      "cap_celsius": 80,
+      "temperature_image": "sha256:b468aedb534429a06edcd0e063b6cd282b942a51a8e3e61dc685da88fd1e674a",
+      "threads": 2,
+      "duty_percent": 25,
+      "public_relay": false,
+      "payout_public_key": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f"
+    }
+  }
 }

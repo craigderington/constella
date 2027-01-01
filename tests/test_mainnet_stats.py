@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 
@@ -31,11 +32,18 @@ class StatsTests(unittest.TestCase):
         return stats.validate(self.status, self.snapshots, self.blocks, self.chain, self.genesis, phase, after)
 
     def test_isolated_checkers_refuse_review_manifest_before_http(self):
+        # Keep the negative fixture offline even after the checkout is approved.
+        packet = json.loads((ROOT / "release/mainnet-v7.json").read_text())
+        packet.update(network_frozen=False, mainnet_approved=False, status="review", launch_hold=True)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        manifest = Path(tmp.name) / "mainnet-v7.json"
+        manifest.write_text(json.dumps(packet))
         for tool in ("web_check.py", "stats_check.py"):
             for options in ([], ["--public"]):
                 with self.subTest(tool=tool, options=options):
                     run = subprocess.run([sys.executable, "-IB", str(DEPLOY / tool), "genesis",
-                                          "--manifest", str(ROOT / "release/mainnet-v7.json"), *options],
+                                          "--manifest", str(manifest), *options],
                                          text=True, capture_output=True, timeout=5)
                     self.assertEqual(run.returncode, 1)
                     self.assertIn("unexpected network_frozen", run.stderr)
