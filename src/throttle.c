@@ -67,6 +67,21 @@ static ctl_t ctl;
 static int batt_pause = 1, has_batt;
 static atomic_int duty = 0, temp_now = -1, reason = TH_RUN;
 
+#if CONSTELLA_V7_DUTY_RAMP
+/* The clock belongs to the sampler. Never bank time while held, across a
+ * missing sensor, or through a stall longer than the sensor freshness limit. */
+int throttle_ramp_ceiling(throttle_ramp_t *r, uint64_t now, int eligible) {
+    const uint64_t duration = 3600ULL * 1000000000;
+    if (!eligible || !r->active || now < r->last_ns || now - r->last_ns > 3000000000ULL)
+        r->start_ns = now;
+    r->last_ns = now;
+    r->active = eligible;
+    uint64_t elapsed = now - r->start_ns;
+    /* Round down to whole duty points. 100% is never requested early. */
+    return elapsed >= duration ? 100 : 25 + (int)(75 * elapsed / duration);
+}
+#endif
+
 static int read_line(const char *path, char *buf, size_t n) {
     FILE *f = fopen(path, "r");
     if (!f) return -1;
@@ -228,11 +243,17 @@ void throttle_init(int dmax, int cap_c, int pause_batt) {
     cfg.hard = crit > 0 && crit - 5 < cap_c + 10 ? crit - 5 : cap_c + 10;
     cfg.duty_max = dmax < 0 ? 0 : dmax > 100 ? 100 : dmax;
     memset(&ctl, 0, sizeof ctl);
+#if CONSTELLA_V7_DUTY_RAMP
+    /* The first valid sampling window must precede any work. */
+    atomic_store(&duty, 0);
+    atomic_store(&reason, TH_SENSOR);
+#else
     atomic_store(&duty, (int)(cfg.duty_max * 0.25));
     if (host_temp_file && read_temp() < 0) {
         atomic_store(&duty, 0);
         atomic_store(&reason, TH_SENSOR);
     }
+#endif
 }
 
 double median(double *v, int n) {
@@ -248,6 +269,9 @@ static void *sampler(void *arg) {
     unsigned seed = (unsigned)now_ns();
     double win[16];
     int n = 0;
+#if CONSTELLA_V7_DUTY_RAMP
+    throttle_ramp_t ramp = {0};
+#endif
     uint64_t last = now_ns(), next = last + 900000000ULL + (uint64_t)(rand_r(&seed) % 400) * 1000000ULL;
     for (;;) {
         struct timespec ts = {0, 100000000};
@@ -255,12 +279,25 @@ static void *sampler(void *arg) {
         int t = read_temp();
         if (t >= 0 && n < 16) win[n++] = t / 1000.0;
         uint64_t now = now_ns();
+#if CONSTELLA_V7_DUTY_RAMP
+        int fresh = host_temp_file && t >= 1000;
+        cfg.duty_max = throttle_ramp_ceiling(&ramp, now, fresh && t < cfg.cap * 1000);
+        if (!fresh) {
+            /* A previously valid reading must not outlive a revoked grant. */
+            n = 0;
+            atomic_store(&duty, 0);
+            atomic_store(&reason, TH_SENSOR);
+        }
+#endif
         if (now < next) continue;
         double dt = (double)(now - last) / 1e9;
         last = now;
         next = now + 900000000ULL + (uint64_t)(rand_r(&seed) % 400) * 1000000ULL;
         int present;
         if (read_battery(&present) && batt_pause) {
+#if CONSTELLA_V7_DUTY_RAMP
+            cfg.duty_max = throttle_ramp_ceiling(&ramp, now, 0);
+#endif
             atomic_store(&duty, 0); atomic_store(&reason, TH_BATTERY); n = 0; continue;
         }
         if (n == 0) { atomic_store(&duty, 0); atomic_store(&reason, TH_SENSOR); continue; }

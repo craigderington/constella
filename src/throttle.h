@@ -18,6 +18,14 @@ typedef struct { double ema, duty, prev_err; int init, hot_run; } ctl_t;
 
 double ctl_step(ctl_t *c, const ctl_cfg *k, double temp_c, double dt);
 
+#if CONSTELLA_V7_DUTY_RAMP
+#if CONSTELLA_V7_DUTY_RAMP != 1 || CONSTELLA_NETWORK != 7 || !CONSTELLA_V7_SERVICE || !CONSTELLA_V7_MINER
+#error "The duty ramp is available only for the explicit v7 miner build"
+#endif
+typedef struct { uint64_t start_ns, last_ns; int active; } throttle_ramp_t;
+int throttle_ramp_ceiling(throttle_ramp_t *r, uint64_t now, int eligible);
+#endif
+
 /* ---- node integration ---- */
 enum { TH_RUN, TH_THERMAL, TH_HOT, TH_BATTERY, TH_SENSOR };
 

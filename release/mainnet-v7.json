@@ -33,12 +33,15 @@
   "first_miner_payout": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f",
   "limitations": [
     "Craig authorized this deployment directly on January 1, 2027. The network parameters are pinned to the exact release bytes.",
-    "No independent release audit or signed Craig packet is claimed. M7 and M8 remain open. Long-term storage, full restore and offline payout recovery are unverified.",
-    "No test history, keys, balances or receipts transfer to this network."
+    "Craig excluded M7 and waived M8 for this v7 launch. No completed M7 or M8 tests or signed decision are claimed.",
+    "No test history, keys, balances or receipts transfer to this network.",
+    "Proposed fleet settings for operator review. All four miners would credit the existing TON618 public payout. Per-machine credit cannot be inferred from that address.",
+    "Craig waived the TON618 host reboot on January 1. No physical reboot is claimed. The owner restored the encrypted payout on the separate MacBook. The four-host allocation still needs the final signed decision.",
+    "This v7 scope records observed storage without a long-term capacity claim. Production activation requires the matching signed packet."
   ],
   "qualified_miners": {
     "TON618": {
-      "node_image": "sha256:1f906bfe850f7de65a94c3f3155ed26fd0e472f47ee85080acd325689aa63e33",
+      "node_image": "sha256:23f02ba2942268f4b770e445965bc189dbf6e81a784a973eba14aee60d5e2214",
       "checkpoint_sha256": "f386f4b6b6caf05cdcae5f9ee45a20461221fa9f3b6532ea877142921bae2021",
       "sensor_name": "coretemp",
       "cap_celsius": 80,
@@ -47,6 +50,42 @@
       "duty_percent": 25,
       "public_relay": false,
       "payout_public_key": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f"
+    },
+    "GLIESE518": {
+      "node_image": "sha256:23f02ba2942268f4b770e445965bc189dbf6e81a784a973eba14aee60d5e2214",
+      "checkpoint_sha256": "f386f4b6b6caf05cdcae5f9ee45a20461221fa9f3b6532ea877142921bae2021",
+      "temperature_image": "sha256:b468aedb534429a06edcd0e063b6cd282b942a51a8e3e61dc685da88fd1e674a",
+      "sensor_name": "coretemp",
+      "payout_public_key": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f",
+      "cap_celsius": 80,
+      "public_relay": false,
+      "threads": 2,
+      "duty_percent": 25
+    },
+    "WOLF359": {
+      "node_image": "sha256:23f02ba2942268f4b770e445965bc189dbf6e81a784a973eba14aee60d5e2214",
+      "checkpoint_sha256": "f386f4b6b6caf05cdcae5f9ee45a20461221fa9f3b6532ea877142921bae2021",
+      "temperature_image": "sha256:b468aedb534429a06edcd0e063b6cd282b942a51a8e3e61dc685da88fd1e674a",
+      "sensor_name": "coretemp",
+      "payout_public_key": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f",
+      "cap_celsius": 80,
+      "public_relay": false,
+      "threads": 2,
+      "duty_percent": 25
+    },
+    "ASUS-TUF-A16": {
+      "node_image": "sha256:23f02ba2942268f4b770e445965bc189dbf6e81a784a973eba14aee60d5e2214",
+      "checkpoint_sha256": "f386f4b6b6caf05cdcae5f9ee45a20461221fa9f3b6532ea877142921bae2021",
+      "temperature_image": "sha256:b468aedb534429a06edcd0e063b6cd282b942a51a8e3e61dc685da88fd1e674a",
+      "sensor_name": "k10temp",
+      "payout_public_key": "e9f80ad7cbe4771f80161b8b58a0e9fab2bf82f0376869d86c485a20428b8e9f",
+      "cap_celsius": 80,
+      "public_relay": false,
+      "threads": 2,
+      "duty_percent": 25
     }
-  }
+  },
+  "capacity_policy": "m7_not_required_for_v7_launch",
+  "release_policy": "m8_waived_for_v7_launch",
+  "held_reboot_policy": "ton618_host_reboot_waived_for_v7_launch"
 }

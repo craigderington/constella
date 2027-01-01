@@ -1,12 +1,12 @@
 {
-  "decision_date": "2026-12-03",
-  "status": "active_local_implementation",
-  "testnet_policy": "continue_existing_recovery_testnet_unchanged",
-  "mainnet_policy": "queued_pending_storage_architecture_and_new_release_review",
+  "decision_date": "2027-01-01",
+  "status": "v7_inputs_frozen_pending_signed_decision",
+  "testnet_policy": "stopped_preserve_ledger_and_volumes",
+  "mainnet_policy": "approved_for_reviewed_mainnet_packet",
   "mainnet_queue": "docs/mainnet-queue.md",
   "design": "docs/ten-year-storage.md",
-  "network_frozen": false,
-  "mainnet_approved": false,
+  "network_frozen": true,
+  "mainnet_approved": true,
   "cutover_requirements": {
     "review_utc": "2026-12-30",
     "target_utc": "2027-01-01T00:00:00Z",
@@ -60,25 +60,41 @@
     {
       "id": 7,
       "name": "ten_year_capacity_and_native_fault_qualification",
-      "status": "pending",
+      "status": "m7_not_required_for_v7_launch",
       "progress": "Local v6 warm extensions are incremental in C and Go. C and Go agreed on both synthetic 768-deep fork checkpoints. Separate clean-container SQL recovery and native snapshot verification passed. Synthetic one-million-account load and smaller mixed writes remain component tests. Native AMD64 and ARM64 review checks on the workstation, PGX and Mini passed, including two isolated v7 fixture relay paths per machine. Full service budgets, fork replay costs, retention, public routing, native release qualification and live off-host recovery remain open.",
       "design": "docs/mainnet-dec27-validation.md",
       "evidence": "release/local/m7-dev-20261227/SHA256SUMS",
-      "review": "docs/mainnet-v7-review.md"
+      "review": "docs/mainnet-v7-review.md",
+      "current_review": {
+        "scope": "Height 10 on v7, one account, isolated validation clients and isolated service workloads. No ten-year qualification.",
+        "checkpoint": "3997dc3917a79eb526381a4e115d75ac4bdb41271413f3931270f9f29f7533ea",
+        "relay_report_sha256": "14b2fee958a14e3f7cc4fc84f1738651d633e8d704564a274620a475759bec5d",
+        "restore_report_sha256": "e72d3dfac8f55376da44e468ccc3f6cf95ec46123c5af2dbbde884c0a84187fc",
+        "verified": "Two blank single-path replicas agreed. With each archive excluded in turn, the other restored on a separate host with matching nine tables. All ten canonical shares matched public history.",
+        "outstanding": "Realistic scale, changing accounts and full payloads, joint proof and fork load, archive-backed deep reorganization and retained disk growth with full restore reserve. Validate all six timings against predeclared limits. Resolve stale Stats on a stalled chain."
+      },
+      "scope_decision": "Craig excluded M7 from v7 launch on January 1. No long-term capacity qualification is claimed."
     },
     {
       "id": 8,
       "name": "new_immutable_mainnet_review_packet",
-      "status": "queued"
+      "status": "m8_waived_for_v7_launch",
+      "current_review": {
+        "manifest_proposal_sha256": "7f4f2650acf5dbbd42dfee2daa1896c384b279f346927d18353d4f7795b57f2e",
+        "scope": "Craig excluded M7 and waived M8 for the v7 launch. The packet, signatures, custody and rollback requirements remain.",
+        "plan_sha256": "b54b6bb80e51cb2bbaffeb2ddabd7751a6cd8d3492d122b6bd66f9065a5667ad"
+      },
+      "scope_decision": "Craig waived M8 for this v7 launch on January 1. This does not certify tests, custody or a signed decision."
     }
   ],
-  "qualification_scope": "Offline component checks on AMD64 and ARM64, including isolated relay fixtures and development snapshot restores. Production service load, long-term capacity, final native releases, Lightsail and independent archive recovery remain open.",
+  "qualification_scope": "Component tests and isolated v7 checkpoint tests. The current full validator archives cover ten shares. Long-term storage, end-to-end physical qualification and sustained service performance remain unverified.",
   "evidence": "release/local/ten-year-storage-20261204/integration-summary.json",
-  "last_updated": "2026-12-28",
+  "last_updated": "2027-01-01",
   "foundation_evidence": "release/local/ten-year-storage-20261203/foundation-qualification/final-summary.json",
   "sql_integration": "docs/authenticated-sql-integration.md",
   "sql_evidence": "release/local/ten-year-storage-20261204/explorer-sql/summary.json",
   "lifecycle_design": "docs/storage-lifecycle.md",
   "lifecycle_evidence": "release/local/storage-lifecycle-20261204/summary.json",
-  "science_claims": "Development v6 widens science claims to 64 bits. Legacy networks retain existing 32-bit accounting. Repeat boundary checks on the final release."
+  "science_claims": "Development v6 widens science claims to 64 bits. Legacy networks retain existing 32-bit accounting. Repeat boundary checks on the final release.",
+  "scope": "Craig excluded M7 and waived M8 for the v7 launch. The packet, signatures, custody and rollback requirements remain."
 }

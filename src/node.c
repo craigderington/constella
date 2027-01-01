@@ -89,6 +89,9 @@ static int service_config(void) {
         strcmp(env("CONSTELLA_PRIVATE_NET", ""), "0") ||
         strcmp(env("CONSTELLA_REINDEX", "0"), "0")) return -1;
 #if CONSTELLA_V7_MINER
+#if CONSTELLA_V7_DUTY_RAMP
+    if (strcmp(env("CONSTELLA_DUTY_RAMP_SECONDS", ""), "3600")) return -1;
+#endif
     const char *sensor = "/thermal/mining_cpu_millidegrees";
     struct stat st;
     int cap;
@@ -788,6 +791,9 @@ int node_run(void) {
         throttle_start();
         log_msg("throttle: sensor=%s cap=%dC target=%dC%s", throttle_sensor(), throttle_cap_c(),
                 throttle_target_c(), throttle_has_battery() ? " (laptop)" : "");
+#if CONSTELLA_V7_DUTY_RAMP
+        log_msg("throttle: duty ceiling 25%% to 100%% over 3600s with fresh thermal permission");
+#endif
     } else {
         threads = 0;
         log_msg("mode: validation-only; mining and thermal sampler disabled");
@@ -844,7 +850,11 @@ int node_run(void) {
      * 16 hex chars a peer sees in the handshake. */
     hex_enc(nh, nid.pk, 32);
     nh[16] = 0;
+#if CONSTELLA_V7_DUTY_RAMP
+    log_msg("constella: payout=%s%s threads=%d initial-duty<=%d%% port=%d chain=%s node=%s", a,
+#else
     log_msg("constella: payout=%s%s threads=%d duty<=%d%% port=%d chain=%s node=%s", a,
+#endif
             wr == 1 ? " (new key)" : "", threads, mining_enabled ? atoi(env("CONSTELLA_DUTY", "50")) : 0, port, cid, nh);
     /* Printed after addr_load, so an operator seeing it at all is evidence
      * the peer table was loaded rather than silently left at zero. */
