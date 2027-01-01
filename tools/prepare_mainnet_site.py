@@ -23,16 +23,6 @@ def render(page, network):
                 activation='network_wide_earliest_start', genesis_time=1798761600, share_k=4, block_k=6)
     if any(network.get(k) != v for k, v in pins.items()):
         raise ValueError('Review changed network parameters')
-    # Strip timer markup, script and timer styles together before constructing either variant.
-    css = page.index('/* Mainnet launch countdown */')
-    body = page.index('<div class="wrap">', css)
-    if page[css:body].count('<aside class="launch"') != 1:
-        raise ValueError('Review changed countdown')
-    page = page[:css] + '''</style>
-</head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-''' + page[body:]
     description = 'Small machines. Prime constellations. A live experimental testnet. Meet the project and explore the chain.'
     summary = 'Explore the project and its live testnet.'
     message = 'Network maintenance is in progress. Please wait for a verified status update.'
@@ -65,8 +55,7 @@ def render(page, network):
         ('The default thermal target is 82 °C, with configurable limits.', 'The testnet used a configurable thermal target.'),
         ('Each testnet block', 'Each mainnet block'),
         ('315 test coins', '315 coins'), ('35 test coins', '35 coins'),
-        ('Mainnet is on hold. The countdown shows a target only. The software has',
-         'The software has'),
+        ('Mainnet is on hold. The software has', 'The software has'),
         ('For recovery testnet, verify chain <span class="mono">743c9132822e62ea</span>\n        before connecting.',
          f'Before connecting, verify chain <span class="mono">{CHAIN}</span> and genesis '
          f'<span class="mono" style="overflow-wrap:anywhere">{GENESIS}</span>.'),
@@ -83,7 +72,8 @@ def render(page, network):
     ]:
         page = replace(page, old, new)
     if any(s in page + maintenance for s in ('743c9132822e62ea', 'a8f4562e57e74f9d',
-                                             'first five', 'quintuplet', 'launch-clock', 'countdown')):
+                                             'first five', 'quintuplet', 'class="launch"', 'launch-clock',
+                                             'launch-dismissed-', 'countdown')):
         raise ValueError('Stale network copy')
     return {'maintenance': maintenance, 'after-verification': page}
 
